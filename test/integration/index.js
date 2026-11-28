@@ -76,10 +76,10 @@ async function run() {
     assert.equal(first.dir, 'rtl');
     assert.match(first.html, /<h1[^>]*dir="rtl"/);
     assert.match(first.html, /<p dir="ltr">Run the service/);
-    await frame.getByRole('button', { name: 'Outline' }).click();
+    await frame.getByRole('button', { name: 'Outline', exact: true }).click();
     await frame.getByRole('navigation', { name: 'Document outline' }).getByText('جریان درخواست').click();
     assert.equal(await frame.locator('a[aria-current="location"]').textContent(), 'جریان درخواست');
-    if (await frame.getByRole('button', { name: 'Outline' }).getAttribute('aria-expanded') === 'true') {
+    if (await frame.getByRole('button', { name: 'Outline', exact: true }).getAttribute('aria-expanded') === 'true') {
       await frame.getByRole('button', { name: 'Close outline' }).click();
     }
     await frame.getByRole('button', { name: 'Find', exact: true }).click();
