@@ -44,4 +44,3 @@ for (const bundle of ['extension/dist/diagrams.js', ...diagramFiles]) {
 }
 assert.ok(!names.some((name) => /\/(?:node_modules|src|test|\.git)\//.test(name)), 'development files in VSIX');
 console.log('Verified VSIX identity, notices, webview assets, Mermaid bundles and KaTeX fonts.');
-
