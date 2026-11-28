@@ -1,0 +1,197 @@
+'use strict';
+
+const {
+  DIAGRAM_IMAGE_PREFIX, MAX_DIAGRAM_IMAGE_LENGTH, MAX_DIAGRAM_SOURCE_LENGTH, diagramSourceError,
+} = require('../src/diagram-policy');
+const { sanitizeSvg } = require('./diagram-svg');
+const vazirmatn = require('vazirmatn/fonts/webfonts/Vazirmatn[wght].woff2');
+
+const previews = new WeakMap();
+const cache = new Map();
+const ARABIC = /\p{Script=Arabic}/u;
+const DEFAULT_FONT = 'Vazirmatn, Tahoma, Arial, sans-serif';
+const SVG_CACHE_SIZE = 8_000_000;
+let cacheSize = 0;
+let nextId = 0;
+let mermaidImport;
+let configured;
+let queue = Promise.resolve();
+
+function getAppearance(appearance) {
+  const classes = document.body.classList;
+  if (classes.contains('vscode-high-contrast-light')) return 'light';
+  if (classes.contains('vscode-high-contrast')) return 'dark';
+  return appearance && appearance !== 'auto' ? appearance
+    : (classes.contains('vscode-dark') ? 'dark' : 'light');
+}
+
+function getFont(root) {
+  const family = getComputedStyle(root).fontFamily;
+  // Only a CSS font family list may be passed to Mermaid's generated styles.
+  return family && !/[\\<>{};\r\n]/.test(family) ? family : DEFAULT_FONT;
+}
+
+function encodeSvg(svg) {
+  const bytes = new TextEncoder().encode(svg);
+  let binary = '';
+  for (let index = 0; index < bytes.length; index += 16_384) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + 16_384));
+  }
+  return DIAGRAM_IMAGE_PREFIX + btoa(binary);
+}
+
+async function generate(source, appearance, fontFamily) {
+  mermaidImport ||= import('mermaid').then((module) => module.default);
+  const mermaid = await mermaidImport;
+  const fontUrl = ARABIC.test(source) ? vazirmatn : null;
+  if (fontUrl) await document.fonts.load('400 16px Vazirmatn');
+
+  const settingsKey = appearance + fontFamily;
+  if (configured !== settingsKey) {
+    mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: 'strict',
+      suppressErrorRendering: true,
+      htmlLabels: false,
+      arrowMarkerAbsolute: false,
+      maxTextSize: MAX_DIAGRAM_SOURCE_LENGTH,
+      maxEdges: 500,
+      theme: appearance === 'dark' ? 'dark' : 'default',
+      fontFamily,
+      themeVariables: { fontFamily },
+      flowchart: { htmlLabels: false },
+    });
+    configured = settingsKey;
+  }
+
+  const stage = document.createElement('div');
+  stage.dir = 'ltr';
+  stage.setAttribute('aria-hidden', 'true');
+  Object.assign(stage.style, {
+    position: 'fixed', insetInlineStart: '-100000px', top: '0', width: '1000px', pointerEvents: 'none',
+  });
+  document.body.appendChild(stage);
+  try {
+    const { svg } = await mermaid.render('mdreader-svg-' + (++nextId), source, stage);
+    const sanitized = sanitizeSvg(svg, fontUrl);
+    const payload = encodeSvg(sanitized.svg);
+    if (payload.length > MAX_DIAGRAM_IMAGE_LENGTH) return { error: 'This diagram exceeds the SVG output size limit.' };
+    return { payload, title: sanitized.title, description: sanitized.description };
+  } finally {
+    stage.remove();
+  }
+}
+
+function cached(source, appearance, fontFamily) {
+  const sourceError = diagramSourceError(source);
+  if (sourceError) return Promise.resolve({ error: sourceError });
+  const key = JSON.stringify([appearance, fontFamily, source]);
+  if (cache.has(key)) {
+    const entry = cache.get(key);
+    cache.delete(key);
+    cache.set(key, entry);
+    return entry.result;
+  }
+
+  const entry = { size: key.length, result: null };
+  entry.result = queue
+    .then(() => generate(source, appearance, fontFamily))
+    .catch(() => ({ error: 'Could not render this Mermaid diagram. Check its syntax and diagram type.' }))
+    .then((result) => {
+      if (cache.get(key) !== entry) return result;
+      const length = result.payload?.length || 0;
+      entry.size += length;
+      cacheSize += length;
+      while (cache.size > 32 || cacheSize > SVG_CACHE_SIZE) {
+        const oldest = cache.keys().next().value;
+        cacheSize -= cache.get(oldest).size;
+        cache.delete(oldest);
+      }
+      return result;
+    });
+  cache.set(key, entry);
+  cacheSize += entry.size;
+  queue = entry.result;
+  return entry.result;
+}
+
+function renderFigure(root, state, figure) {
+  state.observer?.unobserve(figure);
+  const source = figure.querySelector('.diagram-source');
+  if (!source || !root.contains(figure)) return;
+  figure.setAttribute('aria-busy', 'true');
+  cached(source.textContent, state.appearance, state.fontFamily).then((result) => {
+    if (previews.get(root) !== state || !root.contains(figure)) return;
+    figure.removeAttribute('aria-busy');
+    if (!result.payload) {
+      const feedback = document.createElement('figcaption');
+      feedback.className = 'diagram-feedback';
+      feedback.textContent = result.error;
+      figure.appendChild(feedback);
+      return;
+    }
+
+    const image = document.createElement('img');
+    image.className = 'diagram-image';
+    image.alt = result.title;
+    if (result.description) image.setAttribute('aria-description', result.description);
+    image.src = result.payload;
+    source.hidden = true;
+    figure.appendChild(image);
+
+    const exportLink = document.createElement('a');
+    exportLink.className = 'diagram-export';
+    exportLink.href = result.payload;
+    exportLink.download = 'diagram-' + (state.indexes.get(figure) + 1) + '.svg';
+    exportLink.textContent = 'Save SVG';
+    exportLink.addEventListener('click', (event) => event.stopPropagation());
+    figure.appendChild(exportLink);
+  });
+}
+
+function refresh(root, options = {}) {
+  const figures = [...root.querySelectorAll('figure.diagram')];
+  const appearance = getAppearance(options.appearance);
+  const fontFamily = getFont(root);
+  const previous = previews.get(root);
+  if (previous?.appearance === appearance && previous.fontFamily === fontFamily &&
+      previous.figures.length === figures.length && previous.figures.every((figure, i) => figure === figures[i])) return;
+  previous?.observer?.disconnect();
+
+  const state = { figures, appearance, fontFamily, indexes: new Map() };
+  previews.set(root, state);
+  if ('IntersectionObserver' in window) {
+    state.observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting && previews.get(root) === state) renderFigure(root, state, entry.target);
+      }
+    }, { rootMargin: '400px 0px' });
+  }
+
+  figures.forEach((figure, index) => {
+    const source = figure.querySelector('.diagram-source');
+    if (!source) return;
+    state.indexes.set(figure, index);
+    figure.removeAttribute('aria-busy');
+    figure.querySelectorAll('.diagram-image, .diagram-feedback, .diagram-export').forEach((element) => element.remove());
+    source.hidden = false;
+    if (state.observer) state.observer.observe(figure);
+    else renderFigure(root, state, figure);
+  });
+}
+
+async function exportAll(root) {
+  const state = previews.get(root);
+  const results = [];
+  if (!state) return results;
+  const sources = state.figures.map((figure) => figure.querySelector('.diagram-source')?.textContent);
+  for (const [index, source] of sources.entries()) {
+    if (!source) continue;
+    const result = await cached(source, 'light', state.fontFamily);
+    if (previews.get(root) !== state) return [];
+    if (result.payload) results.push({ index, payload: result.payload });
+  }
+  return results;
+}
+
+window.MdReaderDiagrams = { refresh, exportAll };

@@ -1,12 +1,17 @@
 # Changelog
 
-All notable changes to Md Reader RTL will be documented here.
+## 0.2.0
 
-## 0.1.0 — Project bootstrap
+- Render Mermaid diagrams offline with SVG export, accessible diagram descriptions, and a source fallback.
+- Render KaTeX inline and display math. Add syntax highlighting, code copy, footnotes, and GitHub-style alerts.
+- Improve nested RTL/LTR layout, heading IDs, mixed-script inline content, and wide tables.
+- Add a collapsible outline, current-section tracking, and Persian, Arabic, and English search.
+- Add Auto, Light, and Dark appearance, reading-width controls, and independent prose and code fonts.
+- Restrict local assets and link schemes, and escape raw HTML.
+- Preserve local images, typography, tables, math, and diagrams when printing to PDF.
+- Verify the extension in a packaged VS Code profile and add repeatable tests and release workflows.
 
-- Created an independent project identity based on the MIT-licensed upstream codebase.
-- Preserved the upstream MIT license and added explicit attribution.
-- Replaced upstream extension identifiers and branding with Md Reader RTL identifiers.
-- Added product vision, architecture, roadmap, and coding-agent instructions.
-- Kept the original project as the `upstream` Git remote.
-- Planned Mermaid, math, RTL/LTR, tables, assets, PDF export, themes, typography, navigation, testing, and publishing work.
+## 0.1.0
+
+- Established the independent extension identity, branding, and attribution.
+- Introduced the VS Code reader, automatic text direction, and bundled Vazirmatn.

@@ -2,7 +2,7 @@
   "name": "md-reader-rtl",
   "displayName": "Md Reader RTL",
   "description": "A polished Markdown viewer for Persian, Arabic, and bilingual technical documents, with first-class RTL/LTR support.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "HamedSanaei",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -19,7 +19,8 @@
     "theme": "dark"
   },
   "engines": {
-    "vscode": "^1.90.0"
+    "vscode": "^1.90.0",
+    "node": ">=24"
   },
   "categories": [
     "Other"
@@ -53,6 +54,47 @@
           "type": "boolean",
           "default": true,
           "description": "Open Markdown files in Md Reader RTL instead of the text editor. Diff views are never changed."
+        },
+        "mdReaderRtl.appearance": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "light",
+            "dark"
+          ],
+          "default": "auto",
+          "description": "Choose the reader appearance. Auto follows VS Code, including High Contrast."
+        },
+        "mdReaderRtl.fontSize": {
+          "type": "number",
+          "minimum": 12,
+          "maximum": 32,
+          "default": 17,
+          "description": "Reader text size in pixels."
+        },
+        "mdReaderRtl.fontFamily": {
+          "type": "string",
+          "default": "",
+          "description": "Comma-separated installed font names or generic families for prose. Empty uses bundled Vazirmatn."
+        },
+        "mdReaderRtl.codeFontFamily": {
+          "type": "string",
+          "default": "",
+          "description": "Comma-separated installed font names or generic families for code. Empty follows the editor monospace font."
+        },
+        "mdReaderRtl.lineHeight": {
+          "type": "number",
+          "minimum": 1.2,
+          "maximum": 2.8,
+          "default": 1.85,
+          "description": "Unitless line height for reader prose."
+        },
+        "mdReaderRtl.documentWidth": {
+          "type": "number",
+          "minimum": 360,
+          "maximum": 1800,
+          "default": 940,
+          "description": "Maximum width of the document in pixels."
         }
       }
     },
@@ -101,16 +143,36 @@
   "scripts": {
     "build": "node scripts/build.js",
     "test:render": "node test/render.test.js",
-    "package": "npm run build && vsce package --no-dependencies --allow-missing-repository --out release/md-reader-rtl.vsix"
+    "package": "npm run build && vsce package --no-dependencies --out release/md-reader-rtl.vsix",
+    "test": "npm run test:render && npm run test:core",
+    "test:core": "node --test test/core.test.js test/navigation.test.js",
+    "test:webview": "node --test test/*.browser.test.js",
+    "test:integration": "node scripts/run-integration.js",
+    "test:vsix": "node scripts/check-vsix.js",
+    "benchmark": "node --expose-gc scripts/benchmark.js"
   },
   "dependencies": {
-    "markdown-it": "^14.1.0",
-    "markdown-it-task-lists": "^2.1.1"
+    "dompurify": "^3.5.0",
+    "highlight.js": "^11.12.0",
+    "katex": "^0.19.1",
+    "markdown-it": "^15.0.3",
+    "markdown-it-footnote": "^4.0.0",
+    "markdown-it-task-lists": "^2.1.1",
+    "mermaid": "^12.4.0"
   },
   "devDependencies": {
-    "@vscode/vsce": "^3.2.0",
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.65.1",
+    "@vscode/test-electron": "^3.1.0",
+    "@vscode/vsce": "^4.1.1",
+    "adm-zip": "^0.6.1",
     "esbuild": "^0.25.0",
     "ovsx": "^1.3.0",
     "vazirmatn": "^33.0.3"
+  },
+  "overrides": {
+    "@vscode/vsce": {
+      "minimatch": "^11.0.1"
+    }
   }
 }

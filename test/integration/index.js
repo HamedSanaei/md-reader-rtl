@@ -1,125 +1,208 @@
 'use strict';
-// Runs inside the editor: scripts/run-integration.ps1 starts it with a throwaway profile. Writes results to HIT_TEST_OUT.
 const vscode = require('vscode');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require('@playwright/test');
 
 const VIEW_TYPE = 'mdReaderRtl.viewer';
+const ROOT = path.join(__dirname, '..', '..');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function until(check, label, timeout = 15000) {
+async function until(check, label, timeout = 20_000) {
   const start = Date.now();
   while (Date.now() - start < timeout) {
-    const value = check();
+    const value = await check();
     if (value) return value;
     await sleep(100);
   }
-  throw new Error(`timeout: ${label}`);
+  const tabs = vscode.window.tabGroups.all.flatMap((group) => group.tabs.map((tab) => {
+    const view = tab.input instanceof vscode.TabInputCustom ? tab.input.viewType : tab.input.constructor.name;
+    return (tab.isActive ? '*' : '') + tab.label + ' (' + view + ')';
+  }));
+  throw new Error('Timed out waiting for ' + label + '. Open tabs: ' + tabs.join(', '));
 }
 
-function describeTab() {
-  const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
-  const input = tab && tab.input;
-  if (!input) return 'none';
-  if (input instanceof vscode.TabInputCustom) return `custom:${input.viewType}`;
-  if (input instanceof vscode.TabInputTextDiff) return 'text-diff';
-  if (input instanceof vscode.TabInputText) return 'text';
-  return `other:${tab.label}`;
+function activeInput() {
+  return vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+}
+
+function readerActive() {
+  const tab = activeInput();
+  return tab instanceof vscode.TabInputCustom && tab.viewType === VIEW_TYPE;
+}
+
+function sourceBesideReader(uri) {
+  const groups = vscode.window.tabGroups.all;
+  return groups.some((group) => group.tabs.some((tab) =>
+    tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === uri.toString()
+  ) && groups.some((other) => other !== group && other.tabs.some((tab) =>
+    tab.input instanceof vscode.TabInputCustom && tab.input.viewType === VIEW_TYPE &&
+    tab.input.uri.toString() === uri.toString()
+  )));
+}
+
+function readerHasReplacedText() {
+  return readerActive() && vscode.window.tabGroups.activeTabGroup.tabs.every((tab) =>
+    !(tab.input instanceof vscode.TabInputText));
+}
+
+async function closeTabs() {
+  const tabs = vscode.window.tabGroups.all.flatMap((group) => group.tabs);
+  if (tabs.length) await vscode.window.tabGroups.close(tabs);
+  await until(() => vscode.window.tabGroups.all.every((group) => !group.tabs.length), 'all editor tabs to close');
+}
+
+async function findWebview(browser, text) {
+  return until(async () => {
+    for (const page of browser.contexts().flatMap((context) => context.pages())) {
+      for (const frame of page.frames()) {
+        const heading = frame.locator('#content h1').filter({ hasText: text });
+        if (await heading.isVisible().catch(() => false)) return frame;
+      }
+    }
+    return null;
+  }, 'webview containing ' + text);
 }
 
 async function run() {
-  const results = {};
-  const record = (name, value) => {
-    results[name] = value;
-    fs.writeFileSync(process.env.HIT_TEST_OUT, JSON.stringify(results, null, 2));
-  };
-
+  const workspace = process.env.MD_READER_TEST_WORKSPACE;
+  assert.ok(workspace, 'Run via npm run test:integration');
+  const file = vscode.Uri.file(path.join(workspace, 'نمونه.md'));
+  const target = vscode.Uri.file(path.join(workspace, 'دومین صفحه.md'));
+  const asset = 'تصویر آزمایشی.png';
+  const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX1sAAAAASUVORK5CYII=';
+  fs.writeFileSync(path.join(workspace, asset), Buffer.from(pixel, 'base64'));
+  const preview = fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'preview.md'), 'utf8');
+  fs.writeFileSync(file.fsPath, preview + '\n[Linked section](<' + path.basename(target.fsPath) + '#هدف>)\n\n![Local image](<' + asset + '>)\n\n![Missing image](missing.png)\n');
+  fs.writeFileSync(target.fsPath, '# Second document\n\n' + 'English content\n\n'.repeat(25) + '## هدف\n\nTarget content');
+  const extension = vscode.extensions.getExtension('HamedSanaei.md-reader-rtl');
+  assert.ok(extension, 'the independent extension is available');
+  if (process.env.MD_READER_TEST_PACKAGED) {
+    assert.notEqual(extension.extensionPath, ROOT, 'the installed package is used');
+    if (process.env.MD_READER_UPSTREAM_VSIX) {
+      assert.ok(vscode.extensions.getExtension('HiTLandCo.md-reader-rtl'));
+      console.log('The independently branded VSIX and upstream extension are installed side by side.');
+    }
+  }
+  const api = await extension.activate();
+  const browser = await chromium.connectOverCDP('http://127.0.0.1:' + process.env.MD_READER_TEST_CDP_PORT, { timeout: 15_000 });
   try {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-test-'));
-    const file = path.join(dir, 'نمونه.md');
-    fs.writeFileSync(file, '# سلام\n\nاین یک متن فارسی است.\n\nThis line is English.\n\n[بعدی](other.md)\n');
-    fs.writeFileSync(path.join(dir, 'other.md'), '# Other\n');
-    const uri = vscode.Uri.file(file);
+    await vscode.commands.executeCommand('vscode.open', file);
+    await until(readerHasReplacedText, 'automatic reader to replace the text tab');
+    const frame = await findWebview(browser, 'راهنمای استقرار');
+    await frame.locator('.diagram img').first().waitFor({ state: 'visible', timeout: 40_000 });
+    assert.ok(await frame.locator('.diagram img').first().evaluate((element) => element.decode().then(() => element.naturalWidth > 0)));
+    assert.ok(await frame.locator('.katex').first().isVisible());
+    assert.ok(await frame.getByAltText('Local image').evaluate((image) => image.decode().then(() => image.naturalWidth)));
+    assert.ok(await frame.getByRole('img', { name: /Missing image/ }).isVisible());
+    const first = api.getLastRender();
+    assert.equal(first.dir, 'rtl');
+    assert.match(first.html, /<h1[^>]*dir="rtl"/);
+    assert.match(first.html, /<p dir="ltr">Run the service/);
+    await frame.getByRole('button', { name: 'Outline', exact: true }).click();
+    await frame.getByRole('navigation', { name: 'Document outline' }).getByText('جریان درخواست').click();
+    assert.equal(await frame.locator('a[aria-current="location"]').textContent(), 'جریان درخواست');
+    if (await frame.getByRole('button', { name: 'Outline', exact: true }).getAttribute('aria-expanded') === 'true') {
+      await frame.getByRole('button', { name: 'Close outline' }).click();
+    }
+    await frame.getByRole('button', { name: 'Find', exact: true }).click();
+    await frame.getByRole('searchbox').fill('درخواست');
+    await until(async () => /\d/.test(await frame.locator('#search-count').textContent()), 'Persian search results');
+    await frame.getByRole('button', { name: 'Close search' }).click();
 
-    const extension = vscode.extensions.getExtension('HamedSanaei.md-reader-rtl');
-    record('extensionFound', !!extension);
-    const api = await extension.activate();
+    const themes = vscode.workspace.getConfiguration('workbench');
+    await themes.update('colorTheme', 'Default High Contrast', vscode.ConfigurationTarget.Global);
+    await frame.locator('body.vscode-high-contrast').waitFor();
+    assert.notEqual(await frame.locator('body').evaluate((body) => getComputedStyle(body).color),
+      await frame.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor));
+    await themes.update('colorTheme', 'Default High Contrast Light', vscode.ConfigurationTarget.Global);
+    await frame.locator('body.vscode-high-contrast-light').waitFor();
+    await themes.update('colorTheme', 'Visual Studio Dark', vscode.ConfigurationTarget.Global);
+    await frame.locator('body.vscode-dark').waitFor();
+    const printDiagrams = await frame.evaluate(() => window.MdReaderDiagrams.exportAll(document.getElementById('content')));
+    assert.equal(printDiagrams.length, 1);
+    assert.match(printDiagrams[0].payload, /^data:image\/svg\+xml;base64,/);
 
-    await vscode.commands.executeCommand('vscode.open', uri);
-    await until(() => describeTab() === `custom:${VIEW_TYPE}`, 'viewer tab');
-    record('openMd', describeTab());
-    record('editorRestore', vscode.window.tabGroups.activeTabGroup.tabs.length);
-
-    const first = await until(() => api.getLastRender(), 'first render');
-    record('firstRenderDir', first.dir);
-    record('firstRenderHtmlHasRtlHeading', /<h1[^>]*dir="rtl"/.test(first.html));
-    record('firstRenderHtmlHasLtrLine', /<p dir="ltr">This line/.test(first.html));
+    if (process.env.MD_READER_CAPTURE) {
+      const screenshotDir = path.join(ROOT, 'media', 'screenshots');
+      fs.mkdirSync(screenshotDir, { recursive: true });
+      const page = frame.page();
+      const session = await page.context().newCDPSession(page);
+      await session.send('Emulation.setDeviceMetricsOverride', { width: 1150, height: 920, deviceScaleFactor: 1, mobile: false });
+      for (const mode of ['light', 'dark']) {
+        await frame.locator('#appearance').selectOption(mode);
+        await until(async () => await frame.locator('body').getAttribute('data-appearance') === mode, mode + ' appearance');
+        await frame.locator('#content h1').evaluate((node) => node.scrollIntoView());
+        await frame.evaluate(() => document.fonts.ready);
+        await frame.locator('.diagram img').first().waitFor({ state: 'visible' });
+        const element = await frame.frameElement();
+        await element.screenshot({ path: path.join(screenshotDir, mode + '.png'), animations: 'disabled' });
+      }
+      await frame.locator('#appearance').selectOption('auto');
+      await session.detach();
+    }
 
     const edit = new vscode.WorkspaceEdit();
-    edit.insert(uri, new vscode.Position(0, 0), '## زنده\n\n');
+    edit.insert(file, new vscode.Position(0, 0), '## زنده\n\n');
     await vscode.workspace.applyEdit(edit);
-    await until(() => api.getLastRender().html.includes('زنده'), 'live update');
-    record('liveUpdate', true);
-    await vscode.commands.executeCommand('workbench.action.files.revert');
+    await frame.getByRole('heading', { name: 'زنده' }).waitFor({ state: 'visible' });
+    const restore = new vscode.WorkspaceEdit();
+    restore.delete(file, new vscode.Range(0, 0, 2, 0));
+    assert.ok(await vscode.workspace.applyEdit(restore));
+    assert.ok(await (await vscode.workspace.openTextDocument(file)).save());
+    await frame.getByRole('heading', { name: 'زنده' }).waitFor({ state: 'detached' });
 
-    await vscode.commands.executeCommand('mdReaderRtl.editSource', uri);
-    await until(() => describeTab() === 'text', 'source tab');
-    await sleep(800); // the source tab must not be switched back to the viewer
-    record('editSource', describeTab());
-    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-    await sleep(800);
+    await frame.getByRole('link', { name: 'Linked section' }).click();
+    const linked = await findWebview(browser, 'Second document');
+    await until(() => linked.locator('h2').evaluate((node) => node.getBoundingClientRect().top < innerHeight), 'cross-document heading anchor');
+    await closeTabs();
 
-    // Opening again after the source tab closed goes back to the viewer.
-    await vscode.commands.executeCommand('vscode.open', uri);
-    await until(() => describeTab() === `custom:${VIEW_TYPE}`, 'viewer after source closed');
-    record('reopenAfterSource', describeTab());
-    record('textTabLeftBehind', vscode.window.tabGroups.activeTabGroup.tabs.filter((t) => t.input instanceof vscode.TabInputText).length);
+    await vscode.commands.executeCommand('mdReaderRtl.openViewer', file);
+    const reopened = await findWebview(browser, 'راهنمای استقرار');
+    await reopened.getByRole('button', { name: 'Edit Source' }).click();
+    await until(() => sourceBesideReader(file), 'source tab beside the reader');
+    await sleep(350);
+    assert.ok(sourceBesideReader(file), 'Edit Source keeps a text tab open beside the viewer');
+    await closeTabs();
+    // Let VS Code's close/reopen event window settle before performing a separate open.
+    await sleep(350);
 
-    // Reopen Editor With > Text Editor stays text.
+    await vscode.commands.executeCommand('vscode.open', file);
+    await until(readerHasReplacedText, 'reader reopened after edit source');
     await vscode.commands.executeCommand('workbench.action.reopenTextEditor');
-    await sleep(1000);
-    record('reopenAsText', describeTab());
-    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-    await sleep(600);
+    await until(() => activeInput() instanceof vscode.TabInputText, 'reopen as text');
+    await sleep(350);
+    assert.ok(activeInput() instanceof vscode.TabInputText);
+    await closeTabs();
 
-    // Reader turned off: Markdown opens as plain text.
     const config = vscode.workspace.getConfiguration('mdReaderRtl');
     await config.update('openByDefault', false, vscode.ConfigurationTarget.Global);
-    await vscode.commands.executeCommand('vscode.open', uri);
-    await sleep(800);
-    record('settingOff', describeTab());
+    await vscode.commands.executeCommand('vscode.open', file);
+    await sleep(500);
+    assert.ok(activeInput() instanceof vscode.TabInputText, 'Markdown opens as text when reader default is off');
     await config.update('openByDefault', undefined, vscode.ConfigurationTarget.Global);
-    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-    await sleep(300);
+    await closeTabs();
 
-    // Git-style diff: virtual left side, real file on the right.
-    const old = vscode.Uri.parse('hitold:/نمونه.md');
-    const sub = vscode.workspace.registerTextDocumentContentProvider('hitold', {
+    const diffSource = vscode.Uri.parse('reader-test:/old.md');
+    const diffTarget = vscode.Uri.parse('reader-test:/new.md');
+    const sub = vscode.workspace.registerTextDocumentContentProvider('reader-test', {
       provideTextDocumentContent: () => '# قدیمی\n',
     });
-    await vscode.commands.executeCommand('vscode.diff', old, uri, 'git style diff');
-    await sleep(1500);
-    record('diffVirtualToFile', describeTab());
-    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    try {
+      for (const right of [file, diffTarget]) {
+        await vscode.commands.executeCommand('vscode.diff', diffSource, right, 'Text diff');
+        await until(() => activeInput() instanceof vscode.TabInputTextDiff, 'text diff tab');
+        assert.ok(!readerActive());
+        await closeTabs();
+      }
+    } finally {
+      sub.dispose();
+    }
 
-    // Agent-style diff: both sides virtual.
-    const proposed = vscode.Uri.parse('hitold:/proposed/نمونه.md');
-    await vscode.commands.executeCommand('vscode.diff', old, proposed, 'agent style diff');
-    await sleep(1500);
-    record('diffVirtualToVirtual', describeTab());
-    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-    sub.dispose();
-
-    // Other editors and normal text editing of a non-Markdown file stay untouched.
-    const other = path.join(dir, 'a.txt');
-    fs.writeFileSync(other, 'x');
-    await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(other));
-    await sleep(500);
-    record('openTxt', describeTab());
-    record('done', true);
-  } catch (error) {
-    record('error', String(error && error.stack));
+    console.log('Integration passed: activation, Mermaid, KaTeX, assets, outline, search, anchor navigation, live changes, Edit Source, settings and diff views.');
+  } finally {
+    await browser.close();
   }
 }
 

@@ -1,82 +1,21 @@
 # Architecture
 
-## Current inherited architecture
-
 ```mermaid
-flowchart TB
-  Markdown["Markdown document"]
-  Extension["VS Code extension host<br/>src/extension.js"]
-  Renderer["Markdown renderer<br/>src/render.js + markdown-it"]
-  Webview["Webview UI<br/>media/viewer.js"]
-  Styles["Styles and fonts<br/>media/viewer.css"]
-  Tests["Renderer and integration tests"]
-  Markdown --> Extension
-  Extension --> Renderer
-  Renderer --> Webview
-  Webview --> Styles
-  Renderer --> Tests
+flowchart LR
+    Source[VS Code text document] --> Tokens[Markdown tokens]
+    Tokens --> Render[Escaped and generated HTML]
+    Render --> Webview[Reader webview]
+    Webview --> SVG[Mermaid SVG image]
+    Render --> Print[Local print HTML]
+    SVG --> Print
 ```
 
-### Extension host — `src/extension.js`
-Owns the VS Code integration:
-- Custom editor registration and tab behavior.
-- Document change subscriptions and debounced refresh.
-- Per-document Auto/RTL/LTR state and global font-size state.
-- Local image/resource URI resolution.
-- Internal and external link handling.
-- Copy/print commands and Edit Source behavior.
-- Webview HTML shell and Content Security Policy.
+- `src/extension.js` owns the editor lifecycle, commands, workspace settings, source navigation, and message exchange. It debounces source changes and caches the last render for each panel. Settings-only updates usually reuse the existing DOM.
+- `src/render.js` owns markdown-it parsing, headings, and link/image token rendering. `direction.js`, `math.js`, and `extended-markdown.js` manage bidi, KaTeX, and extended Markdown.
+- `src/policy.js`, `resources.js`, and `settings.js` validate messages, safe URLs, local resources, and reader settings.
+- `src/shell.js` builds the initial webview. `media/viewer.js` handles toolbar and copy actions. `media/navigation.js` tracks headings and builds the text search index on demand.
+- `media/diagrams.js` defers Mermaid until a diagram is near the viewport. It validates configuration, bounds work, and caches a limited number of SVG results. `media/diagram-svg.js` sanitizes SVG before the viewer uses it as an image.
+- `src/print.js` writes a temporary local HTML page with the same renderer, typography and assets. Mermaid snapshots are passed as image data. The page opens in the default desktop browser and requests print once assets settle.
+- `scripts/build.js` bundles the extension host and browser entry, splits the lazy Mermaid modules, copies WOFF2 fonts, and builds the license notice from the packaged dependencies.
 
-### Renderer — `src/render.js`
-A pure Node-compatible module:
-- Uses markdown-it and markdown-it-task-lists.
-- Generates HTML from Markdown.
-- Detects direction per top-level block.
-- Generates stable heading IDs.
-- Resolves relative image sources through an injected callback.
-
-Keep this module independent from the VS Code API so it remains easy to test.
-
-### Webview — `media/viewer.js` and `media/viewer.css`
-Owns presentation and user interaction:
-- Receives rendered HTML from the extension host.
-- Updates the content area and toolbar.
-- Handles font size and direction controls.
-- Handles copy, links, print, and Edit Source messages.
-- Uses the editor theme and bundled Vazirmatn font.
-
-## Target rendering pipeline
-
-```mermaid
-flowchart TB
-  Source["Markdown source"]
-  Parse["markdown-it tokenization"]
-  Plugins["Renderer plugins<br/>RTL, Mermaid, math, tables"]
-  HTML["Safe HTML + render placeholders"]
-  Webview["Webview rendering pipeline"]
-  Mermaid["Locally bundled Mermaid"]
-  KaTeX["Locally bundled KaTeX"]
-  Output["Accessible document view"]
-  Source --> Parse --> Plugins --> HTML --> Webview
-  Webview --> Mermaid --> Output
-  Webview --> KaTeX --> Output
-```
-
-The target pipeline must keep parsing testable and webview rendering deterministic. Mermaid and KaTeX assets must be bundled locally; no CDN dependency is allowed.
-
-## Security boundaries
-
-- Markdown and diagram source are untrusted.
-- Keep a restrictive CSP in the webview.
-- Do not enable arbitrary inline scripts or remote scripts.
-- Render diagram output through a vetted/sanitized path.
-- Keep local resource access restricted to the document and workspace roots required by the viewer.
-- Do not transmit document content outside the user's machine.
-
-## Design constraints
-
-- Preserve standard Markdown code fences.
-- Preserve existing VS Code diff behavior and Edit Source flow.
-- Avoid blocking the extension host on large diagrams or documents.
-- Debounce document updates and avoid duplicate rendering.
-- Keep the packaged extension self-contained and offline-capable.
+See [Security](SECURITY.md) for the trust boundaries and [Performance](PERFORMANCE.md) for the baseline comparison.
