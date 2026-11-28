@@ -409,6 +409,7 @@ main#content .diagram-export {
   main#content table { inline-size: 100%; table-layout: fixed; }
   main#content th, main#content td { min-inline-size: 0; padding-inline: 0.35em; overflow-wrap: anywhere; }
   main#content .math-inline { display: inline; }
+  main#content img { max-block-size: 210mm; object-fit: contain; }
   main#content :is(h1,h2,h3,h4,h5,h6) { break-after: avoid; }
   main#content :is(tr,img,.math-display) { break-inside: avoid; }
   main#content :is(p,li) { widows: 2; orphans: 2; }
