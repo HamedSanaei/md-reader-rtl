@@ -16,7 +16,11 @@ async function until(check, label, timeout = 20_000) {
     if (value) return value;
     await sleep(100);
   }
-  throw new Error('Timed out waiting for ' + label);
+  const tabs = vscode.window.tabGroups.all.flatMap((group) => group.tabs.map((tab) => {
+    const view = tab.input instanceof vscode.TabInputCustom ? tab.input.viewType : tab.input.constructor.name;
+    return (tab.isActive ? '*' : '') + tab.label + ' (' + view + ')';
+  }));
+  throw new Error('Timed out waiting for ' + label + '. Open tabs: ' + tabs.join(', '));
 }
 
 function activeInput() {
@@ -26,6 +30,12 @@ function activeInput() {
 function readerActive() {
   const tab = activeInput();
   return tab instanceof vscode.TabInputCustom && tab.viewType === VIEW_TYPE;
+}
+
+async function closeTabs() {
+  const tabs = vscode.window.tabGroups.all.flatMap((group) => group.tabs);
+  if (tabs.length) await vscode.window.tabGroups.close(tabs);
+  await until(() => vscode.window.tabGroups.all.every((group) => !group.tabs.length), 'all editor tabs to close');
 }
 
 async function findWebview(browser, text) {
@@ -123,12 +133,16 @@ async function run() {
     edit.insert(file, new vscode.Position(0, 0), '## زنده\n\n');
     await vscode.workspace.applyEdit(edit);
     await frame.getByRole('heading', { name: 'زنده' }).waitFor({ state: 'visible' });
-    await vscode.commands.executeCommand('workbench.action.files.revert');
+    const restore = new vscode.WorkspaceEdit();
+    restore.delete(file, new vscode.Range(0, 0, 2, 0));
+    assert.ok(await vscode.workspace.applyEdit(restore));
+    assert.ok(await (await vscode.workspace.openTextDocument(file)).save());
+    await frame.getByRole('heading', { name: 'زنده' }).waitFor({ state: 'detached' });
 
     await frame.getByRole('link', { name: 'Linked section' }).click();
     const linked = await findWebview(browser, 'Second document');
     await until(() => linked.locator('h2').evaluate((node) => node.getBoundingClientRect().top < innerHeight), 'cross-document heading anchor');
-    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    await closeTabs();
 
     await vscode.commands.executeCommand('mdReaderRtl.openViewer', file);
     const reopened = await findWebview(browser, 'راهنمای استقرار');
@@ -138,7 +152,9 @@ async function run() {
     assert.ok(vscode.window.tabGroups.all.some((group) => group.tabs.some((tab) =>
       tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === file.toString()
     )), 'Edit Source keeps a text tab open beside the viewer');
-    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    await closeTabs();
+    // Let VS Code's close/reopen event window settle before performing a separate open.
+    await sleep(350);
 
     await vscode.commands.executeCommand('vscode.open', file);
     await until(readerActive, 'reader reopened after edit source');
@@ -146,7 +162,7 @@ async function run() {
     await until(() => activeInput() instanceof vscode.TabInputText, 'reopen as text');
     await sleep(350);
     assert.ok(activeInput() instanceof vscode.TabInputText);
-    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    await closeTabs();
 
     const config = vscode.workspace.getConfiguration('mdReaderRtl');
     await config.update('openByDefault', false, vscode.ConfigurationTarget.Global);
@@ -154,7 +170,7 @@ async function run() {
     await sleep(500);
     assert.ok(activeInput() instanceof vscode.TabInputText, 'Markdown opens as text when reader default is off');
     await config.update('openByDefault', undefined, vscode.ConfigurationTarget.Global);
-    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    await closeTabs();
 
     const diffSource = vscode.Uri.parse('reader-test:/old.md');
     const diffTarget = vscode.Uri.parse('reader-test:/new.md');
@@ -166,7 +182,7 @@ async function run() {
         await vscode.commands.executeCommand('vscode.diff', diffSource, right, 'Text diff');
         await until(() => activeInput() instanceof vscode.TabInputTextDiff, 'text diff tab');
         assert.ok(!readerActive());
-        await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+        await closeTabs();
       }
     } finally {
       sub.dispose();
