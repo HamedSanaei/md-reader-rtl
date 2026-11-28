@@ -32,6 +32,21 @@ function readerActive() {
   return tab instanceof vscode.TabInputCustom && tab.viewType === VIEW_TYPE;
 }
 
+function sourceBesideReader(uri) {
+  const groups = vscode.window.tabGroups.all;
+  return groups.some((group) => group.tabs.some((tab) =>
+    tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === uri.toString()
+  ) && groups.some((other) => other !== group && other.tabs.some((tab) =>
+    tab.input instanceof vscode.TabInputCustom && tab.input.viewType === VIEW_TYPE &&
+    tab.input.uri.toString() === uri.toString()
+  )));
+}
+
+function readerHasReplacedText() {
+  return readerActive() && vscode.window.tabGroups.activeTabGroup.tabs.every((tab) =>
+    !(tab.input instanceof vscode.TabInputText));
+}
+
 async function closeTabs() {
   const tabs = vscode.window.tabGroups.all.flatMap((group) => group.tabs);
   if (tabs.length) await vscode.window.tabGroups.close(tabs);
@@ -74,9 +89,7 @@ async function run() {
   const browser = await chromium.connectOverCDP('http://127.0.0.1:' + process.env.MD_READER_TEST_CDP_PORT, { timeout: 15_000 });
   try {
     await vscode.commands.executeCommand('vscode.open', file);
-    await until(readerActive, 'automatic reader tab');
-    await until(() => vscode.window.tabGroups.activeTabGroup.tabs.every((tab) =>
-      !(tab.input instanceof vscode.TabInputText)), 'automatic reader to replace the text tab');
+    await until(readerHasReplacedText, 'automatic reader to replace the text tab');
     const frame = await findWebview(browser, 'راهنمای استقرار');
     await frame.locator('.diagram img').first().waitFor({ state: 'visible', timeout: 40_000 });
     assert.ok(await frame.locator('.diagram img').first().evaluate((element) => element.decode().then(() => element.naturalWidth > 0)));
@@ -148,17 +161,15 @@ async function run() {
     await vscode.commands.executeCommand('mdReaderRtl.openViewer', file);
     const reopened = await findWebview(browser, 'راهنمای استقرار');
     await reopened.getByRole('button', { name: 'Edit Source' }).click();
-    await until(() => activeInput() instanceof vscode.TabInputText, 'edit source');
+    await until(() => sourceBesideReader(file), 'source tab beside the reader');
     await sleep(350);
-    assert.ok(vscode.window.tabGroups.all.some((group) => group.tabs.some((tab) =>
-      tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === file.toString()
-    )), 'Edit Source keeps a text tab open beside the viewer');
+    assert.ok(sourceBesideReader(file), 'Edit Source keeps a text tab open beside the viewer');
     await closeTabs();
     // Let VS Code's close/reopen event window settle before performing a separate open.
     await sleep(350);
 
     await vscode.commands.executeCommand('vscode.open', file);
-    await until(readerActive, 'reader reopened after edit source');
+    await until(readerHasReplacedText, 'reader reopened after edit source');
     await vscode.commands.executeCommand('workbench.action.reopenTextEditor');
     await until(() => activeInput() instanceof vscode.TabInputText, 'reopen as text');
     await sleep(350);

@@ -2,7 +2,7 @@
 
 ## Repository
 
-The project files were already in the requested **Md Reader RTL** directory. The previous directory was absent and the current project directory had no Git history. The existing files were committed as `43f06b2` before changes and pushed to private `main`. The repository retains `origin` for this project and `upstream` for HiTLandco/hit-mdviewer. No prior local project content was overwritten.
+The project files were already in the requested **Md Reader RTL** directory. The previous directory was absent and the project directory had no Git history. The existing files were committed as `43f06b2` before changes and pushed to `main`. The repository retains `origin` for this project and `upstream` for HiTLandco/hit-mdviewer. The owner elected to keep GitHub public.
 
 All 14 GitHub issue descriptions and acceptance criteria were reviewed. The [issue map](IMPLEMENTATION_TASKS.md) links the implemented features and validation. The original MIT license matches upstream, and the icon differs from the upstream asset. The VSIX includes the Vazirmatn SIL OFL and notices for the bundled runtime.
 
@@ -22,4 +22,4 @@ The tested package is `release/md-reader-rtl.vsix`, extension ID `HamedSanaei.md
 
 ## Release status
 
-Version `0.2.0` is a preview. Registry publication requires explicit approval, configured publisher credentials, and publicly reachable documentation assets for registry readers. Production source status and remaining acceptance items are tracked in the private GitHub issues. Raw HTML, SVG input, remote images, Mermaid configuration overrides, and off-root assets stay outside the supported rendering surface.
+Version `0.2.0` is a preview. Registry publication requires explicit approval, configured publisher credentials, and publicly reachable documentation assets for registry readers. GitHub issues track feature acceptance and release status. Raw HTML, SVG input, remote images, Mermaid configuration overrides, and off-root assets stay outside the supported rendering surface.
