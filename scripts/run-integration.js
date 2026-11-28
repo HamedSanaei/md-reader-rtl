@@ -61,7 +61,7 @@ async function main() {
       })
     );
     if (packaged) {
-      const vsix = process.env.MD_READER_VSIX || path.join(root, 'release', 'md-reader-rtl.vsix');
+      const vsix = process.env.MD_READER_VSIX || path.join(root, 'release', 'md-reader-rtl-hs.vsix');
       console.log(cli(vscodeExecutablePath, profile, ['--install-extension', vsix]));
       if (process.env.MD_READER_UPSTREAM_VSIX) {
         console.log(cli(vscodeExecutablePath, profile, ['--install-extension', process.env.MD_READER_UPSTREAM_VSIX]));

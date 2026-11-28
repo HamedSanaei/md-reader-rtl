@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- Changed the extension ID to `HamedSanaei.md-reader-rtl-hs`.
+- Updated VSIX naming and release validation for the new identity.
+
 ## 0.2.0
 
 - Render Mermaid diagrams offline with SVG export, accessible diagram descriptions, and a source fallback.
