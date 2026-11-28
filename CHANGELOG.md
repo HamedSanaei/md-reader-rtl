@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2
+
+- Resized the Marketplace icon to meet the registry’s upload limit.
+- Added a VSIX check for the packaged icon’s size.
+
 ## 0.2.1
 
 - Changed the extension ID to `HamedSanaei.md-reader-rtl-hs`.
