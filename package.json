@@ -1,0 +1,116 @@
+{
+  "name": "md-reader-rtl",
+  "displayName": "Md Reader RTL",
+  "description": "A polished Markdown viewer for Persian, Arabic, and bilingual technical documents, with first-class RTL/LTR support.",
+  "version": "0.1.0",
+  "publisher": "HamedSanaei",
+  "license": "MIT",
+  "icon": "media/icon.png",
+  "homepage": "https://github.com/HamedSanaei/md-reader-rtl#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/HamedSanaei/md-reader-rtl.git"
+  },
+  "bugs": {
+    "url": "https://github.com/HamedSanaei/md-reader-rtl/issues"
+  },
+  "galleryBanner": {
+    "color": "#172554",
+    "theme": "dark"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "markdown",
+    "rtl",
+    "ltr",
+    "persian",
+    "farsi",
+    "arabic",
+    "bidi",
+    "mermaid",
+    "documentation",
+    "viewer"
+  ],
+  "extensionKind": [
+    "ui",
+    "workspace"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onStartupFinished",
+    "onLanguage:markdown"
+  ],
+  "contributes": {
+    "configuration": {
+      "title": "Md Reader RTL",
+      "properties": {
+        "mdReaderRtl.openByDefault": {
+          "type": "boolean",
+          "default": true,
+          "description": "Open Markdown files in Md Reader RTL instead of the text editor. Diff views are never changed."
+        }
+      }
+    },
+    "customEditors": [
+      {
+        "viewType": "mdReaderRtl.viewer",
+        "displayName": "Md Reader RTL",
+        "selector": [
+          {
+            "filenamePattern": "*.md"
+          },
+          {
+            "filenamePattern": "*.markdown"
+          }
+        ],
+        "priority": "option"
+      }
+    ],
+    "commands": [
+      {
+        "command": "mdReaderRtl.editSource",
+        "title": "Md Reader RTL: Edit Source",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "mdReaderRtl.openViewer",
+        "title": "Md Reader RTL: Open in Viewer",
+        "icon": "$(book)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "mdReaderRtl.editSource",
+          "when": "activeCustomEditorId == mdReaderRtl.viewer",
+          "group": "navigation"
+        },
+        {
+          "command": "mdReaderRtl.openViewer",
+          "when": "resourceLangId == markdown && !isInDiffEditor && activeCustomEditorId != mdReaderRtl.viewer",
+          "group": "navigation"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.js",
+    "test:render": "node test/render.test.js",
+    "package": "npm run build && vsce package --no-dependencies --allow-missing-repository --out release/md-reader-rtl.vsix"
+  },
+  "dependencies": {
+    "markdown-it": "^14.1.0",
+    "markdown-it-task-lists": "^2.1.1"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^3.2.0",
+    "esbuild": "^0.25.0",
+    "ovsx": "^1.3.0",
+    "vazirmatn": "^33.0.3"
+  }
+}
