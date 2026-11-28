@@ -26,13 +26,19 @@ assert.match(identity, /\bPublisher="HamedSanaei"/);
 assert.match(identity, /\bId="md-reader-rtl-hs"/);
 assert.equal(identity.match(/\bVersion="([^"]+)"/)?.[1], expectedVersion);
 assert.match(xml, /<DisplayName>Md Reader RTL<\/DisplayName>/);
+const iconPath = 'extension/' + packed.icon;
+const icon = archive.getEntry(iconPath);
+const maxIconBytes = 1024 * 1024;
+assert.ok(icon && icon.header.size > 0, 'missing ' + iconPath);
+assert.ok(icon.header.size <= maxIconBytes, `Marketplace icon exceeds 1024 KB (${icon.header.size} bytes)`);
+
 const names = archive.getEntries().map((entry) => entry.entryName);
 const license = names.find((name) => /^extension\/LICENSE(?:\.txt)?$/i.test(name));
 assert.match(read(license), /Copyright \(c\) 2026 High Tech Business Solutions LLC/);
 assert.match(read('extension/media/fonts/OFL.txt'), /SIL OPEN FONT LICENSE/);
 assert.match(read('extension/dist/THIRD_PARTY_NOTICES.txt'), /mermaid.+MIT/);
 for (const item of [
-  'media/icon.png', 'media/fonts/Vazirmatn-Variable.woff2', 'media/viewer.js', 'media/viewer.css',
+  'media/fonts/Vazirmatn-Variable.woff2', 'media/viewer.js', 'media/viewer.css',
   'media/navigation.js', 'dist/extension.js', 'dist/diagrams.js',
 ]) read('extension/' + item);
 
@@ -49,4 +55,4 @@ for (const bundle of ['extension/dist/diagrams.js', ...diagramFiles]) {
   }
 }
 assert.ok(!names.some((name) => /\/(?:node_modules|src|test|\.git)\//.test(name)), 'development files in VSIX');
-console.log(`Verified ${packed.publisher}.${packed.name}@${packed.version}, notices and offline assets.`);
+console.log(`Verified ${packed.publisher}.${packed.name}@${packed.version}, notices, offline assets and the ${icon.header.size}-byte icon.`);

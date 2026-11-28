@@ -2,7 +2,7 @@
   "name": "md-reader-rtl-hs",
   "displayName": "Md Reader RTL",
   "description": "A polished Markdown viewer for Persian, Arabic, and bilingual technical documents, with first-class RTL/LTR support.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "publisher": "HamedSanaei",
   "license": "MIT",
   "icon": "media/icon.png",
