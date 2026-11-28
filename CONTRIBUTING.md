@@ -10,7 +10,7 @@ Use Node.js 24 or newer. Read [AGENTS.md](AGENTS.md) and the relevant GitHub iss
 | `npx playwright install chromium` | Install the browser for webview tests |
 | `npm run test:webview` | Chromium rendering, SVG export, navigation, print, and axe checks |
 | `npm run test:integration` | Desktop VS Code extension test with a temporary profile |
-| `npm run package` | Build `release/md-reader-rtl.vsix` |
+| `npm run package` | Build `release/md-reader-rtl-hs.vsix` |
 | `npm run test:vsix` | Verify identity, licenses, and offline assets inside the VSIX |
 | `npm run test:integration -- --packaged` | Install and test the VSIX in the temporary profile |
 | `node --expose-gc scripts/benchmark.js` | Run the large-document renderer benchmark |

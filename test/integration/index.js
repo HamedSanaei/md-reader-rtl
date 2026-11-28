@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('@playwright/test');
+const { version } = require('../../package.json');
 
 const VIEW_TYPE = 'mdReaderRtl.viewer';
 const ROOT = path.join(__dirname, '..', '..');
@@ -76,8 +77,10 @@ async function run() {
   const preview = fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'preview.md'), 'utf8');
   fs.writeFileSync(file.fsPath, preview + '\n[Linked section](<' + path.basename(target.fsPath) + '#هدف>)\n\n![Local image](<' + asset + '>)\n\n![Missing image](missing.png)\n');
   fs.writeFileSync(target.fsPath, '# Second document\n\n' + 'English content\n\n'.repeat(25) + '## هدف\n\nTarget content');
-  const extension = vscode.extensions.getExtension('HamedSanaei.md-reader-rtl');
+  const extension = vscode.extensions.getExtension('HamedSanaei.md-reader-rtl-hs');
   assert.ok(extension, 'the independent extension is available');
+  assert.equal(extension.packageJSON.version, version);
+  assert.equal(extension.packageJSON.displayName, 'Md Reader RTL');
   if (process.env.MD_READER_TEST_PACKAGED) {
     assert.notEqual(extension.extensionPath, ROOT, 'the installed package is used');
     if (process.env.MD_READER_UPSTREAM_VSIX) {

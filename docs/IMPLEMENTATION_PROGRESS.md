@@ -18,8 +18,8 @@ All 14 GitHub issue descriptions and acceptance criteria were reviewed. The [iss
 | Dependency audit | The Windows clean-install audit reported zero known vulnerabilities for the locked dependency tree. |
 | Cross-platform and release | GitHub validates clean installs, browser tests, packaged extension installs, and archive verification on Windows, Ubuntu, and macOS. The [Actions page](https://github.com/HamedSanaei/md-reader-rtl/actions) records the actual jobs and release dry runs. |
 
-The tested package is `release/md-reader-rtl.vsix`, extension ID `HamedSanaei.md-reader-rtl`. Original Light and Dark screenshots were captured from the installed extension. Releases and marketplace operations follow [the publishing guide](PUBLISHING.md).
+Starting with 0.2.1, the package is `release/md-reader-rtl-hs.vsix` and the extension ID is `HamedSanaei.md-reader-rtl-hs`. Original Light and Dark screenshots were captured from the installed 0.2.0 preview. Releases and marketplace operations follow [the publishing guide](PUBLISHING.md).
 
 ## Release status
 
-Version `0.2.0` is a preview. Registry publication requires explicit approval, configured publisher credentials, and publicly reachable documentation assets for registry readers. GitHub issues track feature acceptance and release status. Raw HTML, SVG input, remote images, Mermaid configuration overrides, and off-root assets stay outside the supported rendering surface.
+GitHub builds preview releases from version tags. Registry publication requires explicit approval, configured publisher credentials, and publicly reachable documentation assets for registry readers. GitHub issues track feature acceptance and release status. Raw HTML, SVG input, remote images, Mermaid configuration overrides, and off-root assets stay outside the supported rendering surface.

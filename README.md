@@ -11,10 +11,12 @@ A Markdown reader for Persian, Arabic, English, and mixed-direction technical do
 On desktop VS Code 1.90 or later, select **Extensions → … → Install from VSIX** and choose the prepared package. You can also run:
 
 ```sh
-code --install-extension release/md-reader-rtl.vsix
+code --install-extension release/md-reader-rtl-hs.vsix
 ```
 
-The extension ID is `HamedSanaei.md-reader-rtl`. Open a `.md` or `.markdown` file, or run **Md Reader RTL: Open in Viewer** from the Command Palette. **Edit Source** opens the Markdown beside the reader. Set `mdReaderRtl.openByDefault` to `false` to default to the text editor.
+The extension ID is `HamedSanaei.md-reader-rtl-hs`. VS Code treats the 0.2.1 package as a separate extension from the 0.2.0 preview. If both are installed, disable the earlier preview to avoid competing for Markdown tabs.
+
+Open a `.md` or `.markdown` file, or run **Md Reader RTL: Open in Viewer** from the Command Palette. **Edit Source** opens the Markdown beside the reader. Set `mdReaderRtl.openByDefault` to `false` to default to the text editor.
 
 ## What you can do
 

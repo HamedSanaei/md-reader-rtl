@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const Zip = require('adm-zip');
 const manifest = require('../package.json');
-const file = process.argv[2] || path.join(__dirname, '..', 'release', 'md-reader-rtl.vsix');
+const file = process.argv[2] || path.join(__dirname, '..', 'release', 'md-reader-rtl-hs.vsix');
+const expectedVersion = process.argv[3] || manifest.version;
 const archive = new Zip(file);
 
 function read(name) {
@@ -13,13 +14,18 @@ function read(name) {
 }
 
 const packed = JSON.parse(read('extension/package.json'));
-assert.equal(packed.name, 'md-reader-rtl');
+assert.equal(packed.name, 'md-reader-rtl-hs');
 assert.equal(packed.publisher, 'HamedSanaei');
-assert.equal(packed.version, manifest.version);
+assert.equal(packed.displayName, 'Md Reader RTL');
+assert.equal(packed.version, expectedVersion);
 assert.equal(packed.contributes.customEditors[0].viewType, 'mdReaderRtl.viewer');
 const xml = read('extension.vsixmanifest');
-assert.match(xml, /Publisher="HamedSanaei"/);
-assert.match(xml, /Id="md-reader-rtl"/);
+const identity = xml.match(/<Identity\b[^>]*>/)?.[0];
+assert.ok(identity, 'missing VSIX manifest identity');
+assert.match(identity, /\bPublisher="HamedSanaei"/);
+assert.match(identity, /\bId="md-reader-rtl-hs"/);
+assert.equal(identity.match(/\bVersion="([^"]+)"/)?.[1], expectedVersion);
+assert.match(xml, /<DisplayName>Md Reader RTL<\/DisplayName>/);
 const names = archive.getEntries().map((entry) => entry.entryName);
 const license = names.find((name) => /^extension\/LICENSE(?:\.txt)?$/i.test(name));
 assert.match(read(license), /Copyright \(c\) 2026 High Tech Business Solutions LLC/);
@@ -43,4 +49,4 @@ for (const bundle of ['extension/dist/diagrams.js', ...diagramFiles]) {
   }
 }
 assert.ok(!names.some((name) => /\/(?:node_modules|src|test|\.git)\//.test(name)), 'development files in VSIX');
-console.log('Verified VSIX identity, notices, webview assets, Mermaid bundles and KaTeX fonts.');
+console.log(`Verified ${packed.publisher}.${packed.name}@${packed.version}, notices and offline assets.`);
