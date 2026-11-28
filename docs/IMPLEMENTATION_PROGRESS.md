@@ -12,7 +12,7 @@ All 14 GitHub issue descriptions and acceptance criteria were reviewed. The [iss
 | --- | --- |
 | Renderer and security | `npm test` passes for direction, anchors, tables, highlighting, math, Markdown compatibility, scoped resources, URL validation, and print HTML. |
 | Browser and accessibility | Chromium tests cover ten Mermaid families with offline resources, SVG download, multilingual search, narrow panes, Light and Dark axe checks, and keyboard controls. |
-| Desktop and VSIX | The 0.2.0 package installed in an isolated Windows VS Code 1.148.0 profile with the upstream extension present. Integration exercises opening, live edits, local images, outline and find, cross-file links, theme changes, source tabs, and diffs. |
+| Desktop and VSIX | The 0.2.0 package passed isolated Windows tests on VS Code 1.90.2 and 1.148.0, with the upstream extension present in the 1.148.0 profile. Integration exercises opening, live edits, local images, outline and find, cross-file links, theme changes, source tabs, and diffs. |
 | Print | Chromium generated a seven-page A4 PDF with bundled fonts, equations, image and diagram assets, code, and wrapped wide tables. The pages were rendered for visual inspection. |
 | Performance | The 12,633-line fixture ran against the initial and current renderer. See [measured results](PERFORMANCE.md). |
 | Dependency audit | The Windows clean-install audit reported zero known vulnerabilities for the locked dependency tree. |
@@ -22,4 +22,4 @@ The tested package is `release/md-reader-rtl.vsix`, extension ID `HamedSanaei.md
 
 ## Release status
 
-Version `0.2.0` is a preview. Registry publication requires explicit approval, configured publishers and tokens, and publicly reachable documentation assets for registry readers. Production source status and remaining acceptance items are tracked in the private GitHub issues. Raw HTML, SVG input, remote images, Mermaid configuration overrides, and off-root assets stay outside the supported rendering surface.
+Version `0.2.0` is a preview. Registry publication requires explicit approval, configured publisher credentials, and publicly reachable documentation assets for registry readers. Production source status and remaining acceptance items are tracked in the private GitHub issues. Raw HTML, SVG input, remote images, Mermaid configuration overrides, and off-root assets stay outside the supported rendering surface.

@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       target:
-        description: Registry with the configured publishing secret
+        description: Registry with configured publisher credentials
         type: choice
         required: true
         options: [marketplace, open-vsx]
@@ -21,6 +21,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: ${{ inputs.target }}
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
@@ -45,11 +48,17 @@ jobs:
       - name: Publish to Visual Studio Marketplace
         if: inputs.target == 'marketplace'
         env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
         shell: bash
         run: |
-          test -n "$VSCE_PAT" || { echo 'Configure VSCE_PAT in the marketplace environment.'; exit 1; }
-          npx --no-install vsce publish --packagePath "$VSIX"
+          if [[ -n "$AZURE_CLIENT_SECRET" ]]; then
+            test -n "$AZURE_CLIENT_ID" && test -n "$AZURE_TENANT_ID"
+            npx --no-install vsce publish --azure-credential --packagePath "$VSIX"
+          else
+            npx --no-install vsce publish --oidc --packagePath "$VSIX"
+          fi
       - name: Publish to Open VSX
         if: inputs.target == 'open-vsx'
         env:
