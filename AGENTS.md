@@ -17,13 +17,12 @@ Do not change or remove these remotes unless explicitly requested.
 - Do not imply endorsement by HiT Land or the upstream authors.
 
 ## Current architecture
-- `src/extension.js`: VS Code extension host, custom editor lifecycle, document updates, workspace state, file/link resolution, print flow, webview CSP.
-- `src/render.js`: pure Markdown-to-HTML renderer built on markdown-it; block-level RTL/LTR detection and heading IDs.
-- `media/viewer.js`: webview toolbar, content updates, copy and link interactions.
-- `media/viewer.css`: document and toolbar styling, fonts, theme integration.
-- `scripts/build.js`: esbuild bundle and font copy.
-- `test/render.test.js`: renderer regression tests.
-- `test/integration/`: VS Code integration test harness.
+- `src/extension.js` owns VS Code lifecycle, messages, and editor tabs. `src/policy.js` and `src/resources.js` validate links and local resources.
+- `src/render.js` is the pure markdown-it renderer. Direction, math, and extended syntax live in their own renderer modules.
+- `src/print.js` produces local browser print files. `src/settings.js` normalizes typography and theme settings.
+- `media/viewer.js`, `media/navigation.js`, and `media/viewer.css` control webview presentation. `media/diagrams.js` renders and sanitizes offline Mermaid.
+- `scripts/build.js` bundles the host and webview assets, copies fonts, and generates third-party notices.
+- `test/` contains render, policy, browser, accessibility, and desktop VS Code integration tests.
 
 Keep the extension-host and webview responsibilities separate. Prefer testable pure rendering logic in `src/render.js`.
 
@@ -39,9 +38,9 @@ Keep the extension-host and webview responsibilities separate. Prefer testable p
 1. Read the relevant source files and existing tests before editing.
 2. Implement one GitHub issue at a time; keep PRs focused.
 3. Add regression tests for every renderer or direction-detection change.
-4. Run `npm run test:render` and `npm run build` for relevant changes.
-5. Run the integration suite when extension-host/webview behavior changes and document any environment limitation.
-6. Run `npm run package` before release-related changes.
+4. Run `npm test` and `npm run build` for relevant changes.
+5. Run `npm run test:webview` and `npm run test:integration` for extension-host or webview changes. Document any environment limitation.
+6. Run `npm run package`, `npm run test:vsix`, and the packaged integration suite before release-related changes.
 7. Do not claim a task is complete unless its acceptance criteria are met and tests have been run.
 8. Keep TypeScript/JavaScript style consistent with the existing CommonJS codebase unless a deliberate migration is separately approved.
 9. Update user-facing documentation and changelog when behavior changes.

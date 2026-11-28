@@ -1,0 +1,18 @@
+# Release and publishing
+
+## Prepare a VSIX
+
+1. Start from a reviewed, tested commit on `main`. Update `package.json`, the lockfile, and `CHANGELOG.md` together.
+2. Run `npm ci`, `npm test`, `npm run package`, `npm run test:vsix`, and `npm run test:integration -- --packaged`.
+3. Review the Light and Dark screenshots. Use the GitHub **Package release** workflow on `main` for a dry run. Download and validate its VSIX artifact.
+4. Push a tag matching the manifest version, such as `v0.2.0`, when the release is approved. The tag workflow creates the GitHub release and uploads the versioned VSIX and SHA-256 checksum. Preview versions create prereleases.
+
+## Set up registries
+
+- Create the Visual Studio Marketplace publisher with the ID `HamedSanaei`. Create an Azure DevOps personal access token authorized for Marketplace publishing. Store it as `VSCE_PAT` in the GitHub environment named `marketplace`. [Official Marketplace publishing guide](https://code.visualstudio.com/api/working-with-extensions/publishing-extension)
+- Sign in to Open VSX, accept the publisher agreement, and create or claim the namespace for `HamedSanaei`. Create an Open VSX access token. Store it as `OVSX_PAT` in the GitHub environment named `open-vsx`. [Official Open VSX publishing guide](https://github.com/eclipse-openvsx/openvsx/wiki/Publishing-Extensions)
+- Configure environment reviewers if the repository plan supports them. When explicitly approved, dispatch **Publish extension** and select the release tag and registry. Each run downloads the exact GitHub release package, verifies its checksum and manifest, and uses only the selected registry's token. Keep the repository private as required. Check that screenshots and documentation resolve for registry users before making a public listing.
+
+## Roll back
+
+For a project prerelease, mark the GitHub release as superseded and direct users to the last validated VSIX. Reinstall it with `code --install-extension <older.vsix> --force`. If a registry version needs public rollback, ship a higher patched version restoring the verified behavior and follow the registry's version removal policy where applicable.

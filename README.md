@@ -1,77 +1,44 @@
 # Md Reader RTL
 
-A polished Markdown viewer for **Persian, Arabic, and bilingual technical documents** in VS Code and compatible editors.
+A Markdown reader for Persian, Arabic, English, and mixed-direction technical documents in desktop VS Code. It renders Mermaid diagrams and KaTeX equations locally and keeps code, tables, and text readable in RTL documents.
 
-Md Reader RTL aims to make Markdown documentation feel native in RTL languages without sacrificing the developer experience: automatic paragraph direction, readable code, technical diagrams, mathematical notation, reliable assets, and print-ready output.
+| Light | Dark |
+| --- | --- |
+| ![Light theme showing a Persian guide, Mermaid diagram, and RTL table](media/screenshots/light.png) | ![Dark theme showing the same guide in VS Code](media/screenshots/dark.png) |
 
-> This project is an independent derivative of [HiTLandco/hit-mdviewer](https://github.com/HiTLandco/hit-mdviewer), distributed under the MIT License. It is not affiliated with or endorsed by HiT Land. See [NOTICE.md](NOTICE.md) and [LICENSE](LICENSE).
+## Install
 
-## Current baseline
+On desktop VS Code 1.90 or later, select **Extensions → … → Install from VSIX** and choose the prepared package. You can also run:
 
-The initial codebase already provides:
-- A custom Markdown editor/viewer inside VS Code.
-- Automatic RTL/LTR direction detection per top-level content block.
-- Manual Auto / RTL / LTR modes.
-- Vazirmatn font bundled under its SIL Open Font License.
-- Heading anchors, task lists, relative image resolution, internal links, copy, print, and Edit Source.
-- A Markdown renderer that can be tested independently of VS Code.
+```sh
+code --install-extension release/md-reader-rtl.vsix
+```
 
-## Product goals
+The extension ID is `HamedSanaei.md-reader-rtl`. Open a `.md` or `.markdown` file, or run **Md Reader RTL: Open in Viewer** from the Command Palette. **Edit Source** opens the Markdown beside the reader. Set `mdReaderRtl.openByDefault` to `false` to default to the text editor.
 
-The roadmap is to add:
-1. Mermaid diagrams (flowcharts, sequence diagrams, class diagrams, state diagrams, ER diagrams, and more).
-2. Mathematical notation using KaTeX or an equivalent locally bundled renderer.
-3. Robust mixed Persian/English bidirectional text behavior.
-4. High-quality Persian and bilingual tables.
-5. Reliable local images, links, and anchors.
-6. PDF export that preserves RTL, fonts, images, diagrams, and equations.
-7. Light and dark themes with accessible contrast.
-8. Configurable Persian/Arabic font families and typography.
-9. A table of contents, document outline, and in-document search.
-10. Automated testing, packaging, and release to Visual Studio Marketplace and Open VSX.
+## What you can do
 
-See [Product Vision](docs/PRODUCT_VISION.md), [Architecture](docs/ARCHITECTURE.md), and [Roadmap](docs/ROADMAP.md).
+- Read mixed-direction prose with automatic detection or choose RTL or LTR per document.
+- Render Mermaid and KaTeX offline, with SVG downloads for diagrams and readable source for invalid input.
+- Read syntax-highlighted code, task lists, tables, GitHub-style alerts, footnotes, and YAML frontmatter.
+- Jump between headings with **Outline**. Use **Find** to search in Persian, Arabic, and English.
+- Use bundled Vazirmatn, your own fonts, and adjustable type size, line height, and reading width. The default theme follows VS Code, including High Contrast.
+- Select **Print** to print or save a local PDF from the desktop browser.
+
+[User guide](docs/USER_GUIDE.md) · [Markdown syntax](docs/MARKDOWN.md) · [Settings](docs/USER_GUIDE.md#settings) · [Troubleshooting](docs/USER_GUIDE.md#troubleshooting)
 
 ## Development
 
-Requirements:
-- Node.js 20 or later (the build currently targets Node 18-compatible extension output).
-- npm.
-- VS Code for integration testing.
+Use Node.js 24 or newer and npm.
 
-Install dependencies:
-
-```bash
+```sh
 npm ci
-```
-
-Run renderer tests:
-
-```bash
-npm run test:render
-```
-
-Build:
-
-```bash
-npm run build
-```
-
-Package a VS Code extension:
-
-```bash
+npm test
 npm run package
+npm run test:vsix
+npm run test:integration -- --packaged
 ```
 
-The packaged VSIX is written to `release/`.
+See the [developer guide](CONTRIBUTING.md), [architecture](docs/ARCHITECTURE.md), [security](docs/SECURITY.md), and [release guide](docs/PUBLISHING.md).
 
-## Repository workflow
-
-- `origin` is the independent Md Reader RTL repository.
-- `upstream` tracks the original MIT-licensed project.
-- See [AGENTS.md](AGENTS.md) for coding-agent instructions and security constraints.
-- See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
-
-## License
-
-The extension code is licensed under MIT. The original upstream copyright notice is retained in [LICENSE](LICENSE). The bundled Vazirmatn font is separately licensed under SIL Open Font License; see `media/fonts/OFL.txt`.
+Md Reader RTL is an independent derivative of [HiTLandco/hit-mdviewer](https://github.com/HiTLandco/hit-mdviewer). The upstream MIT copyright and Vazirmatn font notice are retained. [License](LICENSE) · [Third-party notices](NOTICE.md)

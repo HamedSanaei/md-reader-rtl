@@ -1,209 +1,254 @@
 'use strict';
 const vscode = require('vscode');
-const crypto = require('crypto');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 const { render } = require('./render');
+const { shell } = require('./shell');
+const { classifyLink, splitLink, validMessage } = require('./policy');
+const { localPaths } = require('./resources');
+const { readerSettings, FONT_SIZE, MIN_FONT, MAX_FONT } = require('./settings');
+const { PrintFiles } = require('./print');
 
 const VIEW_TYPE = 'mdReaderRtl.viewer';
-const MIN_FONT = 12;
-const MAX_FONT = 28;
-const DEFAULT_FONT = 17;
 const RENDER_DELAY_MS = 150;
-const EXTERNAL_LINK = /^[a-z][a-z0-9+.-]*:/i;
+const MARKDOWN_FILE = /\.(md|markdown)$/i;
+const sourceUris = new Set(); // Selected text tabs stay text until that tab closes.
 
-const sourceUris = new Set(); // files the user chose to see as text; they stay text until that tab closes
-
-const nonce = () => crypto.randomBytes(16).toString('base64url');
-
-function splitLink(href) {
-  const hash = href.indexOf('#');
-  return hash < 0 ? { file: href, fragment: '' } : { file: href.slice(0, hash), fragment: href.slice(hash + 1) };
-}
-
-function safeDecode(value) {
+function resources(document) {
+  if (document.uri.scheme !== 'file') return { resolve: () => null };
+  const directory = path.dirname(document.uri.fsPath);
+  const workspace = vscode.workspace.getWorkspaceFolder(document.uri)?.uri;
+  const workspacePath = workspace?.scheme === 'file' ? workspace.fsPath : undefined;
   try {
-    return decodeURIComponent(value);
+    return {
+      resolve: localPaths(directory, workspacePath),
+      root: vscode.Uri.file(fs.realpathSync(workspacePath || directory)),
+    };
   } catch {
-    return value;
+    return { resolve: () => null };
   }
 }
 
 class Provider {
-  /** @param {vscode.ExtensionContext} context */
   constructor(context) {
     this.context = context;
     this.mediaUri = vscode.Uri.joinPath(context.extensionUri, 'media');
-    this.lastRender = null; // read by the integration test through the activate() return value
+    this.runtimeUri = vscode.Uri.joinPath(context.extensionUri, 'dist');
+    this.printFiles = new PrintFiles(this.mediaUri.fsPath, vscode.Uri.joinPath(this.runtimeUri, 'katex', 'katex.min.css').fsPath);
+    this.panels = new Set();
+    this.pendingAnchors = new Map();
+    this.lastRender = null;
+    context.subscriptions.push(this.printFiles);
   }
 
   settings(document) {
-    return {
-      mode: this.context.workspaceState.get(`mode:${document.uri.toString()}`, 'auto'),
-      fontSize: this.context.globalState.get('fontSize', DEFAULT_FONT),
-    };
+    const config = vscode.workspace.getConfiguration('mdReaderRtl', document.uri);
+    const explicit = config.inspect('fontSize');
+    const configured = ['globalValue', 'workspaceValue', 'workspaceFolderValue', 'globalLanguageValue', 'workspaceLanguageValue', 'workspaceFolderLanguageValue']
+      .some((key) => explicit?.[key] !== undefined);
+    return readerSettings({
+      fontSize: configured ? config.get('fontSize') : undefined,
+      fontFamily: config.get('fontFamily'),
+      codeFontFamily: config.get('codeFontFamily'),
+      lineHeight: config.get('lineHeight'),
+      documentWidth: config.get('documentWidth'),
+      appearance: config.get('appearance'),
+    }, this.context.workspaceState.get(`mode:${document.uri}`), this.context.globalState.get('fontSize', FONT_SIZE));
   }
 
-  resolveImage(document, toUrl) {
-    return (src) => {
-      if (EXTERNAL_LINK.test(src) || src.startsWith('//') || document.uri.scheme !== 'file') return src;
-      const target = vscode.Uri.joinPath(vscode.Uri.file(path.dirname(document.uri.fsPath)), safeDecode(splitLink(src).file));
-      return toUrl(target);
-    };
+  renderDocument(document, mode, resolve, toUrl) {
+    const images = new Map();
+    return render(document.getText(), {
+      mode,
+      resolveImage: (source) => {
+        if (!images.has(source)) {
+          const file = resolve(source, true);
+          images.set(source, file ? toUrl(vscode.Uri.file(file)) : null);
+        }
+        return images.get(source);
+      },
+    });
   }
 
-  /** @param {vscode.TextDocument} document @param {vscode.WebviewPanel} panel */
   resolveCustomTextEditor(document, panel) {
+    const key = document.uri.toString();
     const webview = panel.webview;
-    const roots = [this.mediaUri, ...(vscode.workspace.workspaceFolders || []).map((f) => f.uri)];
-    if (document.uri.scheme === 'file') {
-      const dir = path.dirname(document.uri.fsPath);
-      roots.push(vscode.Uri.file(dir), vscode.Uri.file(path.dirname(dir)));
-    }
-    webview.options = { enableScripts: true, localResourceRoots: roots };
+    const { resolve, root } = resources(document);
+    webview.options = {
+      enableScripts: true,
+      enableCommandUris: false,
+      localResourceRoots: [this.mediaUri, this.runtimeUri, ...(root ? [root] : [])],
+    };
     webview.html = this.shell(webview);
 
+    let ready = false;
+    let timer;
+    let cache;
+    let lastSettings;
+    let allowedLinks = new Set();
     const update = () => {
+      if (!ready) return;
       const settings = this.settings(document);
-      const { html, dir } = render(document.getText(), {
-        mode: settings.mode,
-        resolveImage: this.resolveImage(document, (uri) => webview.asWebviewUri(uri).toString()),
-      });
-      this.lastRender = { uri: document.uri.toString(), dir, html, settings };
-      webview.postMessage({ type: 'render', html, dir, ...settings });
+      if (cache?.version === document.version && cache.mode === settings.mode) {
+        webview.postMessage({ type: 'settings', ...settings });
+      } else {
+        const rendered = this.renderDocument(document, settings.mode, resolve, (uri) => webview.asWebviewUri(uri).toString());
+        cache = { version: document.version, mode: settings.mode, ...rendered };
+        allowedLinks = new Set(rendered.links || []);
+        this.lastRender = { uri: key, ...rendered, settings };
+        webview.postMessage({
+          type: 'render', html: rendered.html, dir: rendered.dir, headings: rendered.headings,
+          revision: document.version, ...settings,
+        });
+      }
+      lastSettings = settings;
+      this.showPendingAnchor(key, webview);
     };
 
-    let timer;
-    const changes = vscode.workspace.onDidChangeTextDocument((e) => {
-      if (e.document.uri.toString() !== document.uri.toString()) return;
+    const item = { key, panel, get ready() { return ready; }, update };
+    this.panels.add(item);
+    const changes = vscode.workspace.onDidChangeTextDocument((event) => {
+      if (event.document.uri.toString() !== key) return;
       clearTimeout(timer);
       timer = setTimeout(update, RENDER_DELAY_MS);
+    });
+    const settingsChanges = vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration('mdReaderRtl', document.uri)) update();
     });
     panel.onDidDispose(() => {
       clearTimeout(timer);
       changes.dispose();
+      settingsChanges.dispose();
+      this.panels.delete(item);
     });
 
     webview.onDidReceiveMessage(async (message) => {
-      switch (message.type) {
-        case 'ready':
-          update();
-          break;
-        case 'setMode':
-          await this.context.workspaceState.update(`mode:${document.uri.toString()}`, message.value);
-          update();
-          break;
-        case 'setFontSize':
-          await this.context.globalState.update('fontSize', Math.min(MAX_FONT, Math.max(MIN_FONT, message.value)));
-          update();
-          break;
-        case 'link':
-          await this.openLink(document, message.href);
-          break;
-        case 'editSource':
-          await editSource(document.uri);
-          break;
-        case 'print':
-          await this.print(document);
-          break;
-        case 'copied':
-          vscode.window.setStatusBarMessage('Md Reader RTL: copied with formatting', 3000);
-          break;
+      if (!validMessage(message)) return;
+      const config = vscode.workspace.getConfiguration('mdReaderRtl', document.uri);
+      try {
+        switch (message.type) {
+          case 'ready':
+            ready = true;
+            cache = undefined;
+            update();
+            break;
+          case 'setMode':
+            await this.context.workspaceState.update(`mode:${key}`, message.value);
+            for (const view of this.panels) if (view.key === key) view.update();
+            break;
+          case 'setFontSize':
+            await config.update('fontSize', Math.min(MAX_FONT, Math.max(MIN_FONT, message.value)), vscode.ConfigurationTarget.Global);
+            update();
+            break;
+          case 'setAppearance':
+            await config.update('appearance', message.value, vscode.ConfigurationTarget.Global);
+            update();
+            break;
+          case 'link':
+            if (allowedLinks.has(message.href)) await this.openLink(resolve, message.href, panel.viewColumn);
+            break;
+          case 'editSource':
+            await editSource(document.uri);
+            break;
+          case 'print':
+            if (cache && message.revision === cache.version && cache.version === document.version && lastSettings) {
+              await this.print(document, resolve, message.diagrams, lastSettings);
+            } else {
+              vscode.window.showInformationMessage('The Markdown changed. Select Print again after the preview refreshes.');
+            }
+            break;
+          case 'copyCode':
+            await vscode.env.clipboard.writeText(message.value);
+            break;
+          case 'copied':
+            vscode.window.setStatusBarMessage('Md Reader RTL: copied with formatting', 3000);
+            break;
+        }
+      } catch (error) {
+        vscode.window.showWarningMessage(`Md Reader RTL could not complete this action. ${error.message}`);
       }
     });
   }
 
-  async openLink(document, href) {
-    if (EXTERNAL_LINK.test(href) && !/^file:/i.test(href)) {
+  showPendingAnchor(key, webview) {
+    const pending = this.pendingAnchors.get(key);
+    if (!pending) return;
+    this.pendingAnchors.delete(key);
+    clearTimeout(pending.timeout);
+    webview.postMessage({ type: 'anchor', anchor: pending.anchor });
+  }
+
+  async openLink(resolve, href, column) {
+    const type = classifyLink(href);
+    if (type === 'external') {
       await vscode.env.openExternal(vscode.Uri.parse(href));
       return;
     }
-    const { file, fragment } = splitLink(href);
-    const target = /^file:/i.test(file)
-      ? vscode.Uri.parse(file)
-      : vscode.Uri.joinPath(vscode.Uri.file(path.dirname(document.uri.fsPath)), safeDecode(file));
-    const line = /^L(\d+)/.exec(fragment);
-    const options = line ? { selection: new vscode.Range(+line[1] - 1, 0, +line[1] - 1, 0) } : undefined;
-    try {
-      await vscode.workspace.fs.stat(target);
-      if (line) sourceUris.add(target.toString()); // a line link needs the text editor
-      await vscode.commands.executeCommand('vscode.open', target, options);
-    } catch {
-      vscode.window.showWarningMessage(`Md Reader RTL: file not found: ${safeDecode(file)}`);
+    if (type !== 'relative') return;
+    const file = resolve(href);
+    if (!file) {
+      vscode.window.showWarningMessage(`Md Reader RTL: linked file unavailable inside this document's workspace or folder.`);
+      return;
+    }
+    const { fragment } = splitLink(href);
+    const target = vscode.Uri.file(file);
+    const key = target.toString();
+    const line = /^L([1-9]\d{0,8})$/.exec(fragment);
+    if (!line && MARKDOWN_FILE.test(file)) {
+      if (fragment) {
+        clearTimeout(this.pendingAnchors.get(key)?.timeout);
+        const timeout = setTimeout(() => this.pendingAnchors.delete(key), 15_000);
+        this.pendingAnchors.set(key, { anchor: fragment, timeout });
+      }
+      await vscode.commands.executeCommand('vscode.openWith', target, VIEW_TYPE, { viewColumn: column });
+      const opened = [...this.panels].find((view) => view.key === key && view.ready && view.panel.viewColumn === column);
+      if (opened) this.showPendingAnchor(key, opened.panel.webview);
+    } else {
+      const text = await vscode.workspace.openTextDocument(target);
+      sourceUris.add(key);
+      const position = new vscode.Position(line ? Math.min(Number(line[1]), text.lineCount) - 1 : 0, 0);
+      await vscode.window.showTextDocument(text, { viewColumn: column, selection: new vscode.Range(position, position) });
     }
   }
 
-  // Webviews cannot print, so the page opens in the default browser, like the desktop app.
-  async print(document) {
-    const css = fs
-      .readFileSync(path.join(this.mediaUri.fsPath, 'viewer.css'), 'utf8')
-      .replace(/url\(fonts\//g, `url(${vscode.Uri.joinPath(this.mediaUri, 'fonts')}/`);
-    const settings = this.settings(document);
-    const { html, dir } = render(document.getText(), {
-      mode: settings.mode,
-      resolveImage: this.resolveImage(document, (uri) => uri.toString()),
-    });
-    const scriptNonce = nonce();
-    const page = `<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file: https: data:; font-src file:; style-src 'unsafe-inline'; script-src 'nonce-${scriptNonce}'">
-<title>${path.basename(document.uri.fsPath).replace(/[<>&]/g, '')}</title><style>${css}</style></head>
-<body style="--fs:${settings.fontSize}px"><main id="content" dir="${dir}">${html}</main>
-<script nonce="${scriptNonce}">addEventListener('load',()=>print())</script></body></html>`;
-    const id = crypto.createHash('sha1').update(document.uri.toString()).digest('hex').slice(0, 10);
-    const file = path.join(os.tmpdir(), `md-reader-rtl-print-${id}.html`);
-    fs.writeFileSync(file, page, 'utf8');
-    await vscode.env.openExternal(vscode.Uri.file(file));
+  async print(document, resolve, diagrams, settings) {
+    const { html, dir } = this.renderDocument(document, settings.mode, resolve, (uri) => uri.toString());
+    const file = await this.printFiles.create({ html, dir, settings, title: path.basename(document.uri.path), diagrams });
+    const opened = await vscode.env.openExternal(vscode.Uri.file(file));
+    if (!opened) vscode.window.showWarningMessage(`Open the print page in a local browser. ${file}`);
   }
 
   shell(webview) {
-    const css = webview.asWebviewUri(vscode.Uri.joinPath(this.mediaUri, 'viewer.css'));
-    const js = webview.asWebviewUri(vscode.Uri.joinPath(this.mediaUri, 'viewer.js'));
-    const scriptNonce = nonce();
+    const asset = (name) => webview.asWebviewUri(vscode.Uri.joinPath(this.mediaUri, name)).toString();
+    const runtime = (name) => webview.asWebviewUri(vscode.Uri.joinPath(this.runtimeUri, name)).toString();
+    const nonce = crypto.randomBytes(16).toString('base64url');
     const csp = [
       "default-src 'none'",
-      `img-src ${webview.cspSource} https: data:`,
-      `font-src ${webview.cspSource}`,
+      `img-src ${webview.cspSource} data:`,
+      `font-src ${webview.cspSource} data:`,
       `style-src ${webview.cspSource} 'unsafe-inline'`,
-      `script-src 'nonce-${scriptNonce}'`,
+      `script-src 'nonce-${nonce}' 'strict-dynamic'`,
+      "base-uri 'none'",
+      "form-action 'none'",
+      "object-src 'none'",
     ].join('; ');
-    return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="${csp}">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="${css}">
-</head>
-<body>
-<header id="toolbar" dir="ltr">
-  <div class="group" role="group" aria-label="Text direction">
-    <button data-mode="auto">Auto</button>
-    <button data-mode="rtl">RTL</button>
-    <button data-mode="ltr">LTR</button>
-  </div>
-  <div class="group" role="group" aria-label="Text size">
-    <button id="fontDown" aria-label="Smaller text">A−</button>
-    <span id="fontValue"></span>
-    <button id="fontUp" aria-label="Larger text">A+</button>
-  </div>
-  <div class="spacer"></div>
-  <div class="group">
-    <button id="copy">Copy</button>
-    <button id="print">Print</button>
-    <button id="edit">Edit Source</button>
-  </div>
-</header>
-<main id="content"></main>
-<script nonce="${scriptNonce}" src="${js}"></script>
-</body>
-</html>`;
+    return shell({
+      css: asset('viewer.css'),
+      katexCss: runtime('katex/katex.min.css'),
+      js: asset('viewer.js'),
+      navigation: asset('navigation.js'),
+      diagrams: runtime('diagrams.js'),
+      nonce,
+      csp,
+    });
   }
 }
 
-function editSource(uri) {
+async function editSource(uri) {
   sourceUris.add(uri.toString());
-  return vscode.commands.executeCommand('vscode.openWith', uri, 'default', vscode.ViewColumn.Beside);
+  const document = await vscode.workspace.openTextDocument(uri);
+  return vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside, preview: false });
 }
 
 // ── Open Markdown in the viewer ───────────────────────────────────────────────
@@ -211,7 +256,6 @@ function editSource(uri) {
 // "default" custom editor also takes over diff views: git diffs and agent edit approvals would break.
 // Diff tabs have a different input type, so this code never sees them.
 
-const MARKDOWN_FILE = /\.(md|markdown)$/i;
 const SWITCH_DELAY_MS = 60;
 const REOPEN_WINDOW_MS = 250;
 const switching = new Set();
