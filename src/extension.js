@@ -294,20 +294,27 @@ async function switchToViewer(uri, viewColumn) {
       preserveFocus: !group.isActive,
     });
     const leftover = findTextTab(group, key);
-    if (leftover) await vscode.window.tabGroups.close(leftover, true);
+    if (leftover && !leftover.isDirty && !sourceUris.has(key)) await vscode.window.tabGroups.close(leftover, true);
   } finally {
     switching.delete(key);
   }
 }
 
 function onTabsChanged(event) {
+  const closedSources = new Set(event.closed
+    .filter((tab) => tab.input instanceof vscode.TabInputText)
+    .map((tab) => tab.input.uri.toString()));
   for (const tab of event.closed) {
     const input = tab.input;
     if (input instanceof vscode.TabInputCustom && input.viewType === VIEW_TYPE) {
-      viewerClosedAt.set(input.uri.toString(), Date.now());
+      const key = input.uri.toString();
+      if (!sourceUris.has(key) && !closedSources.has(key)) viewerClosedAt.set(key, Date.now());
     } else if (input instanceof vscode.TabInputText) {
       const key = input.uri.toString();
-      if (!vscode.window.tabGroups.all.some((group) => findTextTab(group, key))) sourceUris.delete(key);
+      if (!vscode.window.tabGroups.all.some((group) => findTextTab(group, key))) {
+        sourceUris.delete(key);
+        viewerClosedAt.delete(key);
+      }
     }
   }
   for (const tab of [...event.opened, ...event.changed]) {

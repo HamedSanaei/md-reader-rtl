@@ -56,7 +56,7 @@ async function main() {
   try {
     const program = process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'Microsoft VS Code', 'Code.exe');
     const vscodeExecutablePath = process.env.MD_READER_VSCODE || (
-      !process.env.CI && program && fs.existsSync(program) ? program : await downloadAndUnzipVSCode({
+      !process.env.CI && !process.env.MD_READER_VSCODE_VERSION && program && fs.existsSync(program) ? program : await downloadAndUnzipVSCode({
         version: process.env.MD_READER_VSCODE_VERSION || 'stable',
       })
     );

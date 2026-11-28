@@ -79,11 +79,26 @@ async function run() {
     await frame.getByRole('button', { name: 'Outline' }).click();
     await frame.getByRole('navigation', { name: 'Document outline' }).getByText('جریان درخواست').click();
     assert.equal(await frame.locator('a[aria-current="location"]').textContent(), 'جریان درخواست');
-    await frame.getByRole('button', { name: 'Close outline' }).click();
+    if (await frame.getByRole('button', { name: 'Outline' }).getAttribute('aria-expanded') === 'true') {
+      await frame.getByRole('button', { name: 'Close outline' }).click();
+    }
     await frame.getByRole('button', { name: 'Find', exact: true }).click();
     await frame.getByRole('searchbox').fill('درخواست');
     await until(async () => /\d/.test(await frame.locator('#search-count').textContent()), 'Persian search results');
     await frame.getByRole('button', { name: 'Close search' }).click();
+
+    const themes = vscode.workspace.getConfiguration('workbench');
+    await themes.update('colorTheme', 'Default High Contrast', vscode.ConfigurationTarget.Global);
+    await frame.locator('body.vscode-high-contrast').waitFor();
+    assert.notEqual(await frame.locator('body').evaluate((body) => getComputedStyle(body).color),
+      await frame.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor));
+    await themes.update('colorTheme', 'Default High Contrast Light', vscode.ConfigurationTarget.Global);
+    await frame.locator('body.vscode-high-contrast-light').waitFor();
+    await themes.update('colorTheme', 'Dark Modern', vscode.ConfigurationTarget.Global);
+    await frame.locator('body.vscode-dark').waitFor();
+    const printDiagrams = await frame.evaluate(() => window.MdReaderDiagrams.exportAll(document.getElementById('content')));
+    assert.equal(printDiagrams.length, 1);
+    assert.match(printDiagrams[0].payload, /^data:image\/svg\+xml;base64,/);
 
     if (process.env.MD_READER_CAPTURE) {
       const screenshotDir = path.join(ROOT, 'media', 'screenshots');
