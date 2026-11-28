@@ -5,7 +5,15 @@
 1. Start from a reviewed, tested commit on `main`. Update `package.json`, the lockfile, and `CHANGELOG.md` together.
 2. Run `npm ci`, `npm test`, `npm run package`, `npm run test:vsix`, and `npm run test:integration -- --packaged`.
 3. Review the Light and Dark screenshots. Use the GitHub **Package release** workflow on `main` for a dry run. Download and validate its VSIX artifact.
-4. Push a tag matching the manifest version when the release is approved. The tag workflow creates the GitHub release and uploads the versioned VSIX and its SHA-256 checksum. Preview versions create prereleases.
+4. Push a tag matching the manifest version when the release is approved. The workflow validates the tag and runs the CI matrix before publishing the GitHub release with its VSIX assets and SHA-256 checksums.
+
+## Stable and preview downloads
+
+- A plain version such as `0.2.3` is a stable GitHub release. The workflow verifies the versioned VSIX and the byte-identical `md-reader-rtl-hs-latest.vsix` before publishing the release as Latest. GitHub publishes the release only after the assets are uploaded.
+- Use a suffix such as `-rc.1` in the manifest and tag for a preview, for example `v1.0.0-rc.1`. The workflow publishes those releases with only their versioned package and checksum. Drafts, failed validations, and prereleases leave the latest stable download in place.
+- [Latest stable VSIX](https://github.com/HamedSanaei/md-reader-rtl/releases/latest/download/md-reader-rtl-hs-latest.vsix) and [its SHA-256 checksum](https://github.com/HamedSanaei/md-reader-rtl/releases/latest/download/md-reader-rtl-hs-latest.vsix.sha256).
+- For a fixed version, use `https://github.com/HamedSanaei/md-reader-rtl/releases/download/v<VERSION>/md-reader-rtl-hs-<VERSION>.vsix`. Append `.sha256` for its checksum.
+- [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=HamedSanaei.md-reader-rtl-hs) installations get updates through VS Code when auto-update is enabled. A GitHub release does not automatically update a manually installed VSIX. Download and install the newer file yourself. [VS Code update behavior](https://code.visualstudio.com/docs/configure/extensions/extension-marketplace#_install-from-a-vsix).
 
 ## Set up registries
 

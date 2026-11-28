@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.3
+
+- Added a permanent download link for the latest stable VSIX, with a SHA-256 checksum.
+- Documented Marketplace installation and manual VSIX updates.
+
 ## 0.2.2
 
 - Resized the Marketplace icon to meet the registry’s upload limit.

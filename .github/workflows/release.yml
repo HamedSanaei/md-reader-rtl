@@ -32,7 +32,6 @@ jobs:
       - run: npm run test:vsix
       - run: npm audit --omit=dev --audit-level=high
       - name: Version package and verify tag
-        id: package
         shell: bash
         run: |
           version=$(node -p 'require("./package.json").version')
@@ -41,19 +40,13 @@ jobs:
             git merge-base --is-ancestor HEAD origin/main
             grep -Fx "## $version" CHANGELOG.md
           fi
-          vsix="md-reader-rtl-hs-$version.vsix"
-          cp release/md-reader-rtl-hs.vsix "release/$vsix"
-          (cd release && sha256sum "$vsix" > "$vsix.sha256")
-          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          node scripts/release-assets.js prepare release/md-reader-rtl-hs.vsix release/assets
+          node scripts/release-assets.js verify release/assets
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: md-reader-rtl-hs-release
-          path: |
-            release/md-reader-rtl-hs-*.vsix
-            release/md-reader-rtl-hs-*.vsix.sha256
+          path: release/assets/
           if-no-files-found: error
-    outputs:
-      version: ${{ steps.package.outputs.version }}
 
   release:
     if: github.event_name == 'push' && github.ref_type == 'tag'
@@ -66,17 +59,18 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: md-reader-rtl-hs-release
-          path: release
+          path: release/assets
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.package.outputs.version }}
         shell: bash
         run: |
-          vsix="md-reader-rtl-hs-$VERSION.vsix"
-          (cd release && sha256sum -c "$vsix.sha256")
-          args=(--verify-tag --generate-notes --title "Md Reader RTL $VERSION")
-          if [[ "$VERSION" == 0.* || "$VERSION" == *-* ]]; then
-            args+=(--prerelease)
+          version=$(node -p 'require("./package.json").version')
+          channel=$(node scripts/release-assets.js verify release/assets)
+          args=(--verify-tag --generate-notes --title "Md Reader RTL $version")
+          if [[ "$channel" == prerelease ]]; then
+            args+=(--prerelease --latest=false)
+          else
+            args+=(--latest)
           fi
-          gh release create "$GITHUB_REF_NAME" "release/$vsix" "release/$vsix.sha256" "${args[@]}"
+          gh release create "$GITHUB_REF_NAME" release/assets/* "${args[@]}"

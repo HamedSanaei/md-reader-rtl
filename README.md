@@ -8,11 +8,15 @@ A Markdown reader for Persian, Arabic, English, and mixed-direction technical do
 
 ## Install
 
-On desktop VS Code 1.90 or later, select **Extensions → … → Install from VSIX** and choose the prepared package. You can also run:
+Use desktop VS Code 1.90 or later. [Install from Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=HamedSanaei.md-reader-rtl-hs) to receive updates through VS Code when auto-update is enabled.
+
+For manual installation, download the [latest stable VSIX](https://github.com/HamedSanaei/md-reader-rtl/releases/latest/download/md-reader-rtl-hs-latest.vsix) or choose a specific version from [GitHub Releases](https://github.com/HamedSanaei/md-reader-rtl/releases). Select **Extensions → … → Install from VSIX** and choose the downloaded file. You can also run:
 
 ```sh
-code --install-extension release/md-reader-rtl-hs.vsix
+code --install-extension md-reader-rtl-hs-latest.vsix
 ```
+
+For a manually installed VSIX, download and install a newer package yourself when a GitHub release is available. VS Code disables auto-update by default for VSIX installations.
 
 The extension ID is `HamedSanaei.md-reader-rtl-hs`. VS Code treats the 0.2.1 package as a separate extension from the 0.2.0 preview. If both are installed, disable the earlier preview to avoid competing for Markdown tabs.
 
