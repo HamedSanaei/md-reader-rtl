@@ -293,8 +293,12 @@ async function switchToViewer(uri, viewColumn) {
       preview: tab.isPreview,
       preserveFocus: !group.isActive,
     });
-    const leftover = findTextTab(group, key);
+    // The open command can replace VS Code's public group and tab handles.
+    const updated = vscode.window.tabGroups.all.find((entry) => entry.viewColumn === viewColumn);
+    const leftover = updated && findTextTab(updated, key);
     if (leftover && !leftover.isDirty && !sourceUris.has(key)) await vscode.window.tabGroups.close(leftover, true);
+  } catch (error) {
+    console.warn('Md Reader RTL could not switch this editor tab:', error);
   } finally {
     switching.delete(key);
   }

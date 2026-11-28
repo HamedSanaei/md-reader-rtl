@@ -75,7 +75,8 @@ async function run() {
   try {
     await vscode.commands.executeCommand('vscode.open', file);
     await until(readerActive, 'automatic reader tab');
-    assert.equal(vscode.window.tabGroups.activeTabGroup.tabs.filter((tab) => tab.input instanceof vscode.TabInputText).length, 0);
+    await until(() => vscode.window.tabGroups.activeTabGroup.tabs.every((tab) =>
+      !(tab.input instanceof vscode.TabInputText)), 'automatic reader to replace the text tab');
     const frame = await findWebview(browser, 'راهنمای استقرار');
     await frame.locator('.diagram img').first().waitFor({ state: 'visible', timeout: 40_000 });
     assert.ok(await frame.locator('.diagram img').first().evaluate((element) => element.decode().then(() => element.naturalWidth > 0)));
@@ -104,7 +105,7 @@ async function run() {
       await frame.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor));
     await themes.update('colorTheme', 'Default High Contrast Light', vscode.ConfigurationTarget.Global);
     await frame.locator('body.vscode-high-contrast-light').waitFor();
-    await themes.update('colorTheme', 'Dark Modern', vscode.ConfigurationTarget.Global);
+    await themes.update('colorTheme', 'Visual Studio Dark', vscode.ConfigurationTarget.Global);
     await frame.locator('body.vscode-dark').waitFor();
     const printDiagrams = await frame.evaluate(() => window.MdReaderDiagrams.exportAll(document.getElementById('content')));
     assert.equal(printDiagrams.length, 1);
