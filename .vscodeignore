@@ -3,5 +3,15 @@
 !README.md
 !CHANGELOG.md
 !LICENSE
+!NOTICE.md
 !dist/extension.js
-!media/**
+!dist/diagrams.js
+!dist/chunks/**
+!dist/katex/**
+!dist/THIRD_PARTY_NOTICES.txt
+!media/viewer.js
+!media/viewer.css
+!media/navigation.js
+!media/icon.png
+!media/fonts/**
+!media/screenshots/**

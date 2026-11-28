@@ -1,0 +1,77 @@
+'use strict';
+
+const SCHEME = /^[a-z][a-z\d+.-]*:/i;
+const INVALID_URL = /[\u0000-\u001f\u007f\\]/;
+const RASTER = /\.(?:avif|bmp|gif|ico|jpe?g|png|webp)$/i;
+const MODES = ['auto', 'rtl', 'ltr'];
+const APPEARANCES = ['auto', 'light', 'dark'];
+
+function decode(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
+function splitLink(href) {
+  const hash = href.indexOf('#');
+  const address = hash < 0 ? href : href.slice(0, hash);
+  const query = address.indexOf('?');
+  return {
+    file: decode(query < 0 ? address : address.slice(0, query)),
+    fragment: hash < 0 ? '' : (decode(href.slice(hash + 1)) ?? ''),
+  };
+}
+
+function classifyLink(href) {
+  if (typeof href !== 'string' || href.length > 8192 || href.trim() !== href || INVALID_URL.test(href)) return null;
+  if (SCHEME.test(href)) {
+    if (/^https?:\/\//i.test(href)) {
+      try {
+        const url = new URL(href);
+        return url.hostname && !url.username && !url.password ? 'external' : null;
+      } catch {
+        return null;
+      }
+    }
+    if (/^mailto:[^/?#]+(?:\?[^#]*)?$/i.test(href) && !INVALID_URL.test(decode(href) ?? '\0')) return 'external';
+    return null;
+  }
+  if (href.startsWith('#')) return decode(href.slice(1)) === null ? null : 'anchor';
+  const { file } = splitLink(href);
+  if (file === null || INVALID_URL.test(file) || file.includes(':') || file.startsWith('/')) return null;
+  // Windows normalizes trailing dots and spaces in path components.
+  if (file.split('/').some((part) => part !== '.' && part !== '..' && /[. ]$/.test(part))) return null;
+  return file ? 'relative' : null;
+}
+
+function isRasterPath(href) {
+  return classifyLink(href) === 'relative' && RASTER.test(splitLink(href).file);
+}
+
+function validMessage(message) {
+  if (!message || typeof message !== 'object' || Array.isArray(message)) return false;
+  switch (message.type) {
+    case 'ready':
+    case 'editSource':
+    case 'copied':
+      return true;
+    case 'setMode':
+      return MODES.includes(message.value);
+    case 'setAppearance':
+      return APPEARANCES.includes(message.value);
+    case 'setFontSize':
+      return Number.isFinite(message.value) && Number.isInteger(message.value);
+    case 'copyCode':
+      return typeof message.value === 'string' && message.value.length <= 2_000_000;
+    case 'link':
+      return classifyLink(message.href) !== null;
+    case 'print':
+      return Number.isSafeInteger(message.revision) && Array.isArray(message.diagrams) && message.diagrams.length <= 500;
+    default:
+      return false;
+  }
+}
+
+module.exports = { classifyLink, isRasterPath, splitLink, validMessage, MODES, APPEARANCES };

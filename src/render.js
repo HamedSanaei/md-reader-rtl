@@ -1,112 +1,105 @@
 'use strict';
-// Markdown to HTML with per-block text direction. No editor dependency, so it can be tested with plain node.
+
 const MarkdownIt = require('markdown-it');
 const taskLists = require('markdown-it-task-lists');
+const direction = require('./direction');
+const math = require('./math');
+const extendedMarkdown = require('./extended-markdown');
+const { classifyLink, isRasterPath, MODES } = require('./policy');
 
-const RTL_LETTER = /[֐-ࣿיִ-﷿ﹰ-﻿]/;
-const ANY_LETTER = /\p{L}/gu;
-const RTL_SHARE = 0.3; // a block is RTL when at least this share of its letters are RTL
+const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+const LABEL_TEXT = new Set(['text', 'code_inline', 'math_inline']);
 
-function countLetters(text, totals) {
-  for (const ch of text.match(ANY_LETTER) || []) {
-    if (RTL_LETTER.test(ch)) totals.rtl++;
-    else totals.ltr++;
+function inlineText(tokens) {
+  let label = '';
+  for (const token of tokens || []) {
+    if (LABEL_TEXT.has(token.type)) label += token.content;
+    else if (token.type === 'image') label += inlineText(token.children);
+    else if (token.type === 'softbreak' || token.type === 'hardbreak') label += ' ';
   }
-}
-
-function directionOf(totals) {
-  const all = totals.rtl + totals.ltr;
-  if (!all) return null;
-  return totals.rtl / all >= RTL_SHARE ? 'rtl' : 'ltr';
-}
-
-// Only plain text counts: inline code and URLs must not turn a Persian line into LTR.
-function countInline(token, totals) {
-  for (const child of token.children || []) {
-    if (child.type === 'text') countLetters(child.content, totals);
-  }
+  return label.trim();
 }
 
 function slugify(text) {
-  return text
-    .trim()
-    .toLowerCase()
+  return text.trim().normalize('NFC').toLowerCase()
     .replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, '')
     .replace(/\s+/g, '-');
 }
 
 function headingIds(state) {
-  const seen = new Map();
+  const seen = new Set();
+  const nextSuffix = new Map();
+  state.env.headings = [];
   state.tokens.forEach((token, i) => {
     if (token.type !== 'heading_open') return;
-    const inline = state.tokens[i + 1];
-    const text = (inline.children || [])
-      .filter((c) => c.type === 'text' || c.type === 'code_inline')
-      .map((c) => c.content)
-      .join('');
+    const text = inlineText(state.tokens[i + 1].children);
     const base = slugify(text) || 'section';
-    const n = seen.get(base) || 0;
-    seen.set(base, n + 1);
-    token.attrSet('id', n ? `${base}-${n}` : base);
+    let id = base;
+    if (seen.has(id)) {
+      let suffix = nextSuffix.get(base) || 1;
+      do {
+        id = `${base}-${suffix}`;
+        suffix++;
+      } while (seen.has(id));
+      nextSuffix.set(base, suffix);
+    }
+    seen.add(id);
+    token.attrSet('id', id);
+    state.env.headings.push({ id, text, level: Number(token.tag.slice(1)) });
   });
 }
 
-// Direction is set on top-level blocks; nested content inherits, so a list or table stays one direction.
-function blockDirections(state) {
-  const docTotals = { rtl: 0, ltr: 0 };
-  const tokens = state.tokens;
-  let i = 0;
-  while (i < tokens.length) {
-    const open = tokens[i];
-    if (open.level === 0 && open.nesting === 1) {
-      const totals = { rtl: 0, ltr: 0 };
-      let j = i + 1;
-      while (!(tokens[j].level === 0 && tokens[j].nesting === -1)) {
-        if (tokens[j].type === 'inline') countInline(tokens[j], totals);
-        j++;
-      }
-      const dir = directionOf(totals);
-      if (dir && state.env.mode === 'auto') open.attrSet('dir', dir);
-      docTotals.rtl += totals.rtl;
-      docTotals.ltr += totals.ltr;
-      i = j + 1;
-    } else {
-      i++;
-    }
-  }
-  state.env.docDir = directionOf(docTotals) || 'ltr';
-}
-
-const md = new MarkdownIt({ html: true, linkify: true, breaks: true });
+const md = new MarkdownIt({ html: false, linkify: true, breaks: true });
+md.validateLink = (href) => !!classifyLink(href);
 md.use(taskLists, { enabled: false });
-md.core.ruler.push('hit_heading_ids', headingIds);
-md.core.ruler.push('hit_block_dirs', blockDirections);
+md.use(extendedMarkdown);
+md.use(math);
+md.use(direction);
+md.core.ruler.push('heading_ids', headingIds);
 
-const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
-const IMG_SRC = /(<img\b[^>]*?\ssrc=)(["'])(.*?)\2/gi;
+md.renderer.rules.link_open = (tokens, i, options, env, renderer) => {
+  const token = tokens[i];
+  const href = token.attrGet('href');
+  const kind = classifyLink(href);
+  if (kind === 'external' || kind === 'relative') env.links.add(href);
+  else if (!kind && token.attrIndex('href') >= 0) token.attrs.splice(token.attrIndex('href'), 1);
+  return renderer.renderToken(tokens, i, options);
+};
 
-/**
- * @param {string} text Markdown source
- * @param {{mode?: 'auto'|'rtl'|'ltr', resolveImage?: (src: string) => string}} options
- * @returns {{html: string, dir: 'rtl'|'ltr'}}
- */
+md.renderer.rules.image = (tokens, i, options, env, renderer) => {
+  const token = tokens[i];
+  const source = token.attrGet('src');
+  const description = inlineText(token.children);
+  const src = isRasterPath(source) && (env.resolveImage ? env.resolveImage(source) : source);
+  if (!src) {
+    const label = md.utils.escapeHtml(description ? `Image unavailable: ${description}` : 'Image unavailable');
+    return `<span class="missing-image" role="img" aria-label="${label}">${label}</span>`;
+  }
+  token.attrSet('alt', description);
+  token.attrSet('src', src);
+  token.attrSet('class', 'document-image');
+  return renderer.renderToken(tokens, i, options);
+};
+
+/** @param {string} text @param {{mode?: 'auto'|'rtl'|'ltr', resolveImage?: (src: string) => string|null}} options */
 function render(text, options = {}) {
-  const mode = options.mode || 'auto';
-  let source = text.replace(/^﻿/, '');
+  const mode = MODES.includes(options.mode) ? options.mode : 'auto';
+  let source = text.replace(/^\uFEFF/, '');
   let prefix = '';
-
   const fm = FRONTMATTER.exec(source);
   if (fm) {
     source = source.slice(fm[0].length);
     prefix = `<details class="frontmatter" dir="ltr"><summary>Frontmatter</summary><pre><code>${md.utils.escapeHtml(fm[1])}</code></pre></details>`;
   }
 
-  const env = { mode };
-  let html = md.render(source, env);
-  if (options.resolveImage) {
-    html = html.replace(IMG_SRC, (all, head, quote, src) => `${head}${quote}${options.resolveImage(src)}${quote}`);
-  }
-  return { html: prefix + html, dir: mode === 'auto' ? env.docDir : mode };
+  const env = { mode, resolveImage: options.resolveImage, links: new Set() };
+  const html = md.render(source, env);
+  return {
+    html: prefix + html,
+    dir: mode === 'auto' ? env.docDir : mode,
+    headings: env.headings,
+    links: [...env.links],
+  };
 }
 
-module.exports = { render };
+module.exports = { render, slugify };
