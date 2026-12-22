@@ -35,6 +35,8 @@ jobs:
         shell: bash
         run: |
           version=$(node -p 'require("./package.json").version')
+          desktop_version=$(node -p 'require("./desktop/package.json").version')
+          test "$version" = "$desktop_version"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             test "$GITHUB_REF_NAME" = "v$version"
             git merge-base --is-ancestor HEAD origin/main
@@ -48,9 +50,95 @@ jobs:
           path: release/assets/
           if-no-files-found: error
 
+  package-desktop:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix desktop
+      - name: Verify desktop version matches root
+        shell: pwsh
+        run: |
+          $version = node -p 'require("./package.json").version'
+          $desktopVersion = node -p 'require("./desktop/package.json").version'
+          if ($version -ne $desktopVersion) { throw "Version mismatch: root=$version desktop=$desktopVersion" }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME does not match version $version"
+          }
+      - run: npm test --prefix desktop
+      - name: Build Windows NSIS installer
+        env:
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: npm run build:nsis --prefix desktop
+      - run: npm run test:packaged --prefix desktop
+      - name: Prepare and verify Windows installer release asset
+        shell: pwsh
+        run: |
+          $version = node -p 'require("./package.json").version'
+          $exe = "desktop/release/MdReaderRTL-$version-win-x64-setup.exe"
+          node scripts/desktop-release-assets.js prepare-installer $exe release/desktop-assets
+          node scripts/desktop-release-assets.js verify-installer release/desktop-assets
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: md-reader-rtl-desktop-release
+          path: release/desktop-assets/
+          if-no-files-found: error
+      - name: Build Microsoft Store AppX artifact when Partner Center identity is configured
+        id: build-appx
+        env:
+          MS_STORE_IDENTITY_NAME: ${{ vars.MS_STORE_IDENTITY_NAME }}
+          MS_STORE_PUBLISHER: ${{ vars.MS_STORE_PUBLISHER }}
+          MS_STORE_PUBLISHER_DISPLAY_NAME: ${{ vars.MS_STORE_PUBLISHER_DISPLAY_NAME }}
+          MS_STORE_APPLICATION_ID: ${{ vars.MS_STORE_APPLICATION_ID }}
+        shell: pwsh
+        run: |
+          $version = node -p 'require("./package.json").version'
+          if ($env:MS_STORE_IDENTITY_NAME -and $env:MS_STORE_PUBLISHER -and $env:MS_STORE_PUBLISHER_DISPLAY_NAME) {
+            npm run build:appx --prefix desktop
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $appx = "desktop/release/MdReaderRTL-$version-win-x64.appx"
+            node desktop/scripts/check-appx.js $appx
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            node scripts/desktop-release-assets.js prepare-appx $appx release/store-artifact
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            node scripts/desktop-release-assets.js verify-appx release/store-artifact
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            "built=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            @(
+              "### Microsoft Store AppX status",
+              "- **Package built:** Yes (`MdReaderRTL-$version-win-x64.appx`, uploaded as workflow artifact `md-reader-rtl-microsoft-store-appx`, excluded from public GitHub Release).",
+              "- **Submitted / Certification / Public availability:** Not yet submitted by this workflow; validate with WACK and submit via Partner Center."
+            ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          } else {
+            Write-Host "Skipping Microsoft Store AppX build: configure MS_STORE_IDENTITY_NAME, MS_STORE_PUBLISHER, and MS_STORE_PUBLISHER_DISPLAY_NAME from Partner Center."
+            "built=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            @(
+              "### Microsoft Store AppX status",
+              "- **Package built:** No (skipped because Partner Center identity variables are not configured).",
+              "- **Submitted / Certification / Public availability:** Blocked until real Partner Center identity is configured and submitted."
+            ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+      - if: steps.build-appx.outputs.built == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: md-reader-rtl-microsoft-store-appx
+          path: release/store-artifact/
+          if-no-files-found: error
+
   release:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [validate, package]
+    needs: [validate, package, package-desktop]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -60,13 +148,17 @@ jobs:
         with:
           name: md-reader-rtl-hs-release
           path: release/assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: md-reader-rtl-desktop-release
+          path: release/assets
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           version=$(node -p 'require("./package.json").version')
-          channel=$(node scripts/release-assets.js verify release/assets)
+          channel=$(node scripts/desktop-release-assets.js verify-release release/assets)
           args=(--verify-tag --generate-notes --title "Md Reader RTL $version")
           if [[ "$channel" == prerelease ]]; then
             args+=(--prerelease --latest=false)

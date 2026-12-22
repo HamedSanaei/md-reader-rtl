@@ -59,4 +59,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { prepareAssets, verifyAssets };
+module.exports = { VERSION, checksum, prepareAssets, releasePlan, verifyAssets };

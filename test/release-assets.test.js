@@ -6,6 +6,13 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const { prepareAssets, verifyAssets } = require('../scripts/release-assets');
+const {
+  prepareAppxArtifact,
+  prepareInstallerAsset,
+  verifyAppxArtifact,
+  verifyCombinedRelease,
+  verifyInstallerAsset,
+} = require('../scripts/desktop-release-assets');
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-release-'));
@@ -54,4 +61,31 @@ test('stable verification rejects corrupted and separately checksummed aliases',
   const digest = createHash('sha256').update(wrong).digest('hex');
   fs.writeFileSync(alias + '.sha256', `${digest}  ${name}\n`);
   assert.throws(() => verifyAssets(directory, '1.0.0'), /differs from the versioned VSIX/);
+});
+
+test('combined release verification checks VSIX + Windows installer and rejects unsigned AppX leaks', (t) => {
+  const { source: vsixSource, directory } = fixture(t);
+  const exeSource = path.join(path.dirname(vsixSource), 'setup.exe');
+  const appxSource = path.join(path.dirname(vsixSource), 'store.appx');
+  const appxDir = path.join(path.dirname(vsixSource), 'store-artifact');
+  const installerDir = path.join(path.dirname(vsixSource), 'installer-only');
+  fs.writeFileSync(exeSource, Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0x03]));
+  fs.writeFileSync(appxSource, Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14]));
+
+  prepareInstallerAsset(exeSource, installerDir, '0.2.4');
+  assert.equal(verifyInstallerAsset(installerDir, '0.2.4').name, 'MdReaderRTL-0.2.4-win-x64-setup.exe');
+
+  prepareAppxArtifact(appxSource, appxDir, '0.2.4');
+  assert.equal(verifyAppxArtifact(appxDir, '0.2.4').name, 'MdReaderRTL-0.2.4-win-x64.appx');
+
+  prepareAssets(vsixSource, directory, '0.2.4');
+  prepareInstallerAsset(exeSource, directory, '0.2.4');
+  const combined = verifyCombinedRelease(directory, '0.2.4');
+  assert.equal(combined.prerelease, false);
+  assert.deepEqual(combined.vsixNames, ['md-reader-rtl-hs-0.2.4.vsix', 'md-reader-rtl-hs-latest.vsix']);
+  assert.equal(combined.exeName, 'MdReaderRTL-0.2.4-win-x64-setup.exe');
+
+  // Public release directory must never accept an AppX file.
+  fs.copyFileSync(appxSource, path.join(directory, 'MdReaderRTL-0.2.4-win-x64.appx'));
+  assert.throws(() => verifyCombinedRelease(directory, '0.2.4'), /Unexpected or incomplete combined release assets/);
 });

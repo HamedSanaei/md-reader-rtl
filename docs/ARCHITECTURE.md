@@ -2,20 +2,32 @@
 
 ```mermaid
 flowchart LR
-    Source[VS Code text document] --> Tokens[Markdown tokens]
+    Source[VS Code or local Markdown file] --> Tokens[Lazy-loaded Markdown renderer]
     Tokens --> Render[Escaped and generated HTML]
-    Render --> Webview[Reader webview]
-    Webview --> SVG[Mermaid SVG image]
-    Render --> Print[Local print HTML]
+    Render --> Webview[Shared reader UI]
+    Webview --> SVG[Sanitized Mermaid SVG image]
+    Render --> Print[Local print / PDF HTML]
     SVG --> Print
 ```
 
-- `src/extension.js` owns the editor lifecycle, commands, workspace settings, source navigation, and message exchange. It debounces source changes and caches the last render for each panel. Settings-only updates usually reuse the existing DOM.
-- `src/render.js` owns markdown-it parsing, headings, and link/image token rendering. `direction.js`, `math.js`, and `extended-markdown.js` manage bidi, KaTeX, and extended Markdown.
-- `src/policy.js`, `resources.js`, and `settings.js` validate messages, safe URLs, local resources, and reader settings.
-- `src/shell.js` builds the initial webview. `media/viewer.js` handles toolbar and copy actions. `media/navigation.js` tracks headings and builds the text search index on demand.
-- `media/diagrams.js` defers Mermaid until a diagram is near the viewport. It validates configuration, bounds work, and caches a limited number of SVG results. `media/diagram-svg.js` sanitizes SVG before the viewer uses it as an image.
-- `src/print.js` writes a temporary local HTML page with the same renderer, typography and assets. Mermaid snapshots are passed as image data. The page opens in the default desktop browser and requests print once assets settle.
-- `scripts/build.js` bundles the extension host and browser entry, splits the lazy Mermaid modules, copies WOFF2 fonts, and builds the license notice from the packaged dependencies.
+## VS Code extension
 
-See [Security](SECURITY.md) for the trust boundaries and [Performance](PERFORMANCE.md) for the baseline comparison.
+- `src/extension.js` owns the editor lifecycle, commands, workspace settings, source navigation, and message exchange. It activates with a lightweight host bundle (`dist/extension.js`, ~18 KB) and lazily loads `dist/render.js` on the first actual document render so empty-workspace startups never initialize Markdown-It, KaTeX, or Highlight.js.
+- `src/render.js` owns markdown-it parsing, headings, and link/image token rendering. `direction.js`, `math.js`, and `extended-markdown.js` manage bidi, KaTeX, and extended Markdown.
+- `src/policy.js`, `src/resources.js`, `src/settings.js`, and `src/diagram-policy.js` validate messages, safe URLs, local resources, reader settings, and Mermaid initialization directives.
+- `src/shell.js` builds the initial HTML shell for both VS Code (`host: 'vscode'`) and desktop (`host: 'desktop'`). `media/viewer.js` handles toolbar, host message transport, and copy actions. `media/navigation.js` tracks headings and builds the text search index on demand.
+- `media/diagrams.js` defers Mermaid until a diagram is near the viewport. It parses and strips `%%{init: ...}%%` directives through `src/diagram-policy.js`, constructs a fresh trusted Mermaid configuration per render so settings never leak between diagrams, bounds cache size, and renders sanitized SVG images through `media/diagram-svg.js`.
+- `src/print.js` generates local print HTML with the same renderer, typography, and assets. Mermaid snapshots are embedded only as validated SVG image data URLs.
+- `scripts/build.js` bundles `dist/extension.js`, `dist/render.js`, and `dist/diagrams.js`, splits lazy Mermaid chunks, copies WOFF2 fonts, and builds `dist/THIRD_PARTY_NOTICES.txt`.
+
+## Standalone Windows desktop app (`desktop/`)
+
+The desktop application lives in an isolated `desktop/` workspace with its own Electron and `electron-builder` manifest while reusing the single shared renderer, UI, styles, and offline bundles:
+
+- `desktop/scripts/prepare-assets.js` runs root `scripts/build.js`, bundles `desktop/main.js` into `desktop/dist/main.js` (keeping `dist/render.js` lazily loaded), and stages the shared `media/` and `dist/` offline assets without duplicating source code.
+- `desktop/main.js` owns Electron window lifecycle, native menus, file picker, drag-and-drop validation, live file reload watching, Notepad source launch, PDF/Print generation, and the restricted `mdreader://` custom protocol.
+- `desktop/preload.js` exposes a frozen, narrow `window.MdReaderHost` bridge via `contextBridge` under `sandbox: true` and `contextIsolation: true`.
+- `desktop/lib/security.js` enforces IPC sender/origin validation, local Markdown path checks (rejecting UNC/network paths and traversal), static asset allowlisting, network request blocking, and deterministic Microsoft Store version mapping.
+- `desktop/lib/config.js` persists validated typography, appearance, and bounded per-file direction modes to `settings.json` in the user's local application data folder.
+
+See [Security](SECURITY.md) for the trust boundaries and [Performance](PERFORMANCE.md) for startup and rendering measurements.

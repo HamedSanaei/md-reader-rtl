@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.4
+
+- Deferred loading of the Markdown renderer (`markdown-it`, KaTeX, Highlight.js) into a separate lazy-loaded bundle (`dist/render.js`), cutting empty-workspace Extension Host CPU usage during startup by ~97% while preserving automatic viewer opening, Edit Source, Text Editor preference, dirty-tab handling, and diff views (#21).
+- Supported safe Mermaid initialization directives (`%%{init: ...}%%`) with a strict allowlist (`theme`, `flowchart.curve`, `flowchart.nodeSpacing`, `flowchart.rankSpacing`), fresh per-diagram configuration isolation, accessible warnings for ignored options, and fail-closed rejection for malformed, duplicate, oversized, frontmatter, or prototype-pollution inputs (#22).
+- Added a standalone offline Windows desktop application under `desktop/` reusing the existing renderer, CSS, navigation, KaTeX, and Mermaid engines, packaged as `MdReaderRTL-0.2.4-win-x64-setup.exe` with Microsoft Store AppX packaging support.
+- Extended CI and release workflows to verify and publish the Windows desktop installer alongside the versioned and latest VSIX packages.
+
 ## 0.2.3
 
 - Added a permanent download link for the latest stable VSIX, with a SHA-256 checksum.

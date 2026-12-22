@@ -10,6 +10,7 @@ Use a fence whose language is `mermaid`.
 
 ```markdown
 ~~~mermaid
+%%{init: {"theme":"base","flowchart":{"curve":"linear","nodeSpacing":44,"rankSpacing":48}}}%%
 flowchart LR
     subgraph API
         A["درخواست"] -->|HTTPS| B["پاسخ"]
@@ -17,7 +18,22 @@ flowchart LR
 ~~~
 ```
 
-The browser suite covers flowchart, sequence, class, state, ER, Gantt, pie, mind map, timeline, and architecture diagrams. The bundled Mermaid engine can render other built-in types. Mermaid source configuration overrides, custom icon packs, external image nodes, and interactive actions are disabled. Include `accTitle:` and `accDescr:` where supported to describe a diagram. Choose **Save SVG** for an offline copy.
+The browser suite covers flowchart, sequence, class, state, ER, Gantt, pie, mind map, timeline, and architecture diagrams. The bundled Mermaid engine can render other built-in types.
+
+### Supported Mermaid initialization directives
+
+A single standalone JSON `%%{init: {...}}%%` (or `%%{initialize: {...}}%%`) line is supported with an explicit visual allowlist:
+
+| Option | Allowed values |
+| --- | --- |
+| `theme` | `default`, `base`, `dark`, `forest`, `neutral`, `neo`, `neo-dark`, `redux`, `redux-dark`, `redux-color`, `redux-dark-color` |
+| `flowchart.curve` | `basis`, `bumpX`, `bumpY`, `cardinal`, `catmullRom`, `linear`, `monotoneX`, `monotoneY`, `natural`, `step`, `stepAfter`, `stepBefore`, `rounded` |
+| `flowchart.nodeSpacing` | Finite number between `10` and `200` |
+| `flowchart.rankSpacing` | Finite number between `10` and `200` |
+
+Unsupported or security-sensitive options (such as `securityLevel`, `secure`, `themeCSS`, `themeVariables`, `htmlLabels`, `fontFamily`, or `maxEdges`) are ignored individually with an accessible note below the diagram while the safe diagram body still renders. Malformed JSON, duplicate directives, oversized directives (> 2,048 characters), YAML frontmatter (`---`), and prototype-pollution keys fail closed and show the escaped Mermaid source. Configuration is constructed fresh for every diagram and never leaks between consecutive diagrams.
+
+Custom icon packs, external image nodes, and interactive `click` actions remain disabled. Include `accTitle:` and `accDescr:` where supported to describe a diagram. Choose **Save SVG** for an offline copy.
 
 ## KaTeX
 

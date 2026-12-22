@@ -89,11 +89,13 @@ async function run() {
     }
   }
   const api = await extension.activate();
+  assert.equal(api.isRendererLoaded(), false, 'renderer stays unloaded until a document actually renders');
   const browser = await chromium.connectOverCDP('http://127.0.0.1:' + process.env.MD_READER_TEST_CDP_PORT, { timeout: 15_000 });
   try {
     await vscode.commands.executeCommand('vscode.open', file);
     await until(readerHasReplacedText, 'automatic reader to replace the text tab');
     const frame = await findWebview(browser, 'راهنمای استقرار');
+    assert.equal(api.isRendererLoaded(), true, 'renderer loads on first document render');
     await frame.locator('.diagram img').first().waitFor({ state: 'visible', timeout: 40_000 });
     assert.ok(await frame.locator('.diagram img').first().evaluate((element) => element.decode().then(() => element.naturalWidth > 0)));
     assert.ok(await frame.locator('.katex').first().isVisible());
@@ -185,6 +187,21 @@ async function run() {
     await sleep(500);
     assert.ok(activeInput() instanceof vscode.TabInputText, 'Markdown opens as text when reader default is off');
     await config.update('openByDefault', undefined, vscode.ConfigurationTarget.Global);
+    await closeTabs();
+
+    // Dirty Markdown text tabs must stay in the text editor.
+    await vscode.commands.executeCommand('vscode.open', file);
+    await until(readerHasReplacedText, 'reader before dirty tab check');
+    await vscode.commands.executeCommand('workbench.action.reopenTextEditor');
+    await until(() => activeInput() instanceof vscode.TabInputText, 'text editor for dirty edit');
+    const dirtyDoc = await vscode.workspace.openTextDocument(file);
+    const dirtyEdit = new vscode.WorkspaceEdit();
+    dirtyEdit.insert(file, new vscode.Position(0, 0), '<!-- dirty -->\n');
+    assert.ok(await vscode.workspace.applyEdit(dirtyEdit));
+    assert.ok(dirtyDoc.isDirty);
+    await sleep(300);
+    assert.ok(activeInput() instanceof vscode.TabInputText, 'dirty Markdown tab stays in text editor');
+    await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
     await closeTabs();
 
     const diffSource = vscode.Uri.parse('reader-test:/old.md');

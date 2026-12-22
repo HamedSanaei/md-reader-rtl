@@ -1,7 +1,7 @@
 'use strict';
 
 const {
-  DIAGRAM_IMAGE_PREFIX, MAX_DIAGRAM_IMAGE_LENGTH, MAX_DIAGRAM_SOURCE_LENGTH, diagramSourceError,
+  DIAGRAM_IMAGE_PREFIX, MAX_DIAGRAM_IMAGE_LENGTH, buildMermaidConfig, parseDiagramSource,
 } = require('../src/diagram-policy');
 const { sanitizeSvg } = require('./diagram-svg');
 const vazirmatn = require('vazirmatn/fonts/webfonts/Vazirmatn[wght].woff2');
@@ -14,7 +14,6 @@ const SVG_CACHE_SIZE = 8_000_000;
 let cacheSize = 0;
 let nextId = 0;
 let mermaidImport;
-let configured;
 let queue = Promise.resolve();
 
 function getAppearance(appearance) {
@@ -22,7 +21,7 @@ function getAppearance(appearance) {
   if (classes.contains('vscode-high-contrast-light')) return 'light';
   if (classes.contains('vscode-high-contrast')) return 'dark';
   return appearance && appearance !== 'auto' ? appearance
-    : (classes.contains('vscode-dark') ? 'dark' : 'light');
+    : (classes.contains('vscode-dark') || classes.contains('system-dark') ? 'dark' : 'light');
 }
 
 function getFont(root) {
@@ -40,29 +39,14 @@ function encodeSvg(svg) {
   return DIAGRAM_IMAGE_PREFIX + btoa(binary);
 }
 
-async function generate(source, appearance, fontFamily) {
+async function generate(body, mermaidConfig) {
   mermaidImport ||= import('mermaid').then((module) => module.default);
   const mermaid = await mermaidImport;
-  const fontUrl = ARABIC.test(source) ? vazirmatn : null;
+  const fontUrl = ARABIC.test(body) ? vazirmatn : null;
   if (fontUrl) await document.fonts.load('400 16px Vazirmatn');
 
-  const settingsKey = appearance + fontFamily;
-  if (configured !== settingsKey) {
-    mermaid.initialize({
-      startOnLoad: false,
-      securityLevel: 'strict',
-      suppressErrorRendering: true,
-      htmlLabels: false,
-      arrowMarkerAbsolute: false,
-      maxTextSize: MAX_DIAGRAM_SOURCE_LENGTH,
-      maxEdges: 500,
-      theme: appearance === 'dark' ? 'dark' : 'default',
-      fontFamily,
-      themeVariables: { fontFamily },
-      flowchart: { htmlLabels: false },
-    });
-    configured = settingsKey;
-  }
+  // Re-initialize from a fresh trusted configuration per render so diagram settings never leak.
+  mermaid.initialize(mermaidConfig);
 
   const stage = document.createElement('div');
   stage.dir = 'ltr';
@@ -72,7 +56,7 @@ async function generate(source, appearance, fontFamily) {
   });
   document.body.appendChild(stage);
   try {
-    const { svg } = await mermaid.render('mdreader-svg-' + (++nextId), source, stage);
+    const { svg } = await mermaid.render('mdreader-svg-' + (++nextId), body, stage);
     const sanitized = sanitizeSvg(svg, fontUrl);
     const payload = encodeSvg(sanitized.svg);
     if (payload.length > MAX_DIAGRAM_IMAGE_LENGTH) return { error: 'This diagram exceeds the SVG output size limit.' };
@@ -82,20 +66,25 @@ async function generate(source, appearance, fontFamily) {
   }
 }
 
+function withWarning(result, warning) {
+  return warning && result.payload ? { ...result, warning } : { ...result };
+}
+
 function cached(source, appearance, fontFamily) {
-  const sourceError = diagramSourceError(source);
-  if (sourceError) return Promise.resolve({ error: sourceError });
-  const key = JSON.stringify([appearance, fontFamily, source]);
+  const parsed = parseDiagramSource(source);
+  if (parsed.error) return Promise.resolve({ error: parsed.error });
+  const mermaidConfig = buildMermaidConfig(parsed.config, appearance, fontFamily);
+  const key = JSON.stringify([appearance, fontFamily, mermaidConfig, parsed.source]);
   if (cache.has(key)) {
     const entry = cache.get(key);
     cache.delete(key);
     cache.set(key, entry);
-    return entry.result;
+    return entry.result.then((result) => withWarning(result, parsed.warning));
   }
 
   const entry = { size: key.length, result: null };
   entry.result = queue
-    .then(() => generate(source, appearance, fontFamily))
+    .then(() => generate(parsed.source, mermaidConfig))
     .catch(() => ({ error: 'Could not render this Mermaid diagram. Check its syntax and diagram type.' }))
     .then((result) => {
       if (cache.get(key) !== entry) return result;
@@ -112,7 +101,7 @@ function cached(source, appearance, fontFamily) {
   cache.set(key, entry);
   cacheSize += entry.size;
   queue = entry.result;
-  return entry.result;
+  return entry.result.then((result) => withWarning(result, parsed.warning));
 }
 
 function renderFigure(root, state, figure) {
@@ -146,6 +135,14 @@ function renderFigure(root, state, figure) {
     exportLink.textContent = 'Save SVG';
     exportLink.addEventListener('click', (event) => event.stopPropagation());
     figure.appendChild(exportLink);
+
+    if (result.warning) {
+      const warning = document.createElement('figcaption');
+      warning.className = 'diagram-warning';
+      warning.setAttribute('role', 'note');
+      warning.textContent = result.warning;
+      figure.appendChild(warning);
+    }
   });
 }
 
@@ -173,7 +170,7 @@ function refresh(root, options = {}) {
     if (!source) return;
     state.indexes.set(figure, index);
     figure.removeAttribute('aria-busy');
-    figure.querySelectorAll('.diagram-image, .diagram-feedback, .diagram-export').forEach((element) => element.remove());
+    figure.querySelectorAll('.diagram-image, .diagram-feedback, .diagram-warning, .diagram-export').forEach((element) => element.remove());
     source.hidden = false;
     if (state.observer) state.observer.observe(figure);
     else renderFigure(root, state, figure);

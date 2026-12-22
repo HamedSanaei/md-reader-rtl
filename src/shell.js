@@ -3,9 +3,21 @@
 const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (character) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 
-function shell({ css, katexCss, js, navigation, diagrams, nonce, csp }) {
+function shell({ css, katexCss, js, navigation, diagrams, nonce, csp, host = 'vscode' }) {
+  const desktop = host === 'desktop';
   const script = (uri) => uri ? `<script type="module" nonce="${escape(nonce)}" src="${escape(uri)}"></script>` : '';
   const style = (uri) => uri ? `<link rel="stylesheet" href="${escape(uri)}">` : '';
+  const openButton = desktop ? '    <button id="open-file" type="button" title="Open Markdown file (Ctrl+O)">Open</button>\n' : '';
+  const savePdfButton = desktop ? '    <button id="save-pdf" type="button" title="Save as PDF (Ctrl+Shift+P)">Save PDF</button>\n' : '';
+  const autoLabel = desktop ? 'System theme' : 'Editor theme';
+  const emptyState = desktop ? `  <section id="empty-state" aria-label="No document open" hidden>
+    <div class="empty-card">
+      <h1>Md Reader RTL</h1>
+      <p>Open a local <code>.md</code> or <code>.markdown</code> file, or drop one onto this window.</p>
+      <p dir="rtl">یک فایل <code>.md</code> یا <code>.markdown</code> باز کنید یا آن را در این پنجره رها کنید.</p>
+      <button id="empty-open" type="button">Open Markdown File…</button>
+    </div>
+  </section>\n` : '';
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -22,7 +34,7 @@ ${script(js)}
 <body>
 <header id="toolbar">
   <div class="toolbar-row">
-    <button id="outline-toggle" type="button" aria-expanded="false" aria-controls="outline">Outline</button>
+${openButton}    <button id="outline-toggle" type="button" aria-expanded="false" aria-controls="outline">Outline</button>
     <button id="search-toggle" type="button" aria-expanded="false" aria-controls="reader-search">Find</button>
     <div class="group" role="group" aria-label="Text direction">
       <button type="button" data-mode="auto" aria-pressed="true" aria-label="Automatic text direction">Auto</button>
@@ -35,14 +47,14 @@ ${script(js)}
       <button id="fontUp" type="button" aria-label="Larger text">A+</button>
     </div>
     <select id="appearance" aria-label="Appearance">
-      <option value="auto">Editor theme</option>
+      <option value="auto">${autoLabel}</option>
       <option value="light">Light</option>
       <option value="dark">Dark</option>
     </select>
     <div class="spacer"></div>
     <button id="copy" type="button">Copy</button>
     <button id="print" type="button" title="Print or Save as PDF">Print</button>
-    <button id="edit" type="button">Edit Source</button>
+${savePdfButton}    <button id="edit" type="button">Edit Source</button>
   </div>
   <form id="reader-search" role="search" aria-label="Find in document" hidden>
     <input id="search-input" type="search" aria-label="Find in document" placeholder="Find in document" autocomplete="off" dir="auto">
@@ -60,7 +72,7 @@ ${script(js)}
     </div>
     <div id="outline-list"></div>
   </nav>
-  <main id="content" aria-label="Markdown document" tabindex="-1"></main>
+${emptyState}  <main id="content" aria-label="Markdown document" tabindex="-1"></main>
 </div>
 <p id="reader-status" class="screen-reader-only" role="status"></p>
 </body>
