@@ -210,9 +210,17 @@ test('packaged Windows app launches empty state, enforces strict security sandbo
     fs.writeFileSync(mainMd, fullMarkdown, 'utf8');
     await docRun.page.locator('#content h1').filter({ hasText: 'زنده در دسکتاپ' }).waitFor({ state: 'detached', timeout: 10_000 });
 
+    // Derive the live reader's actual mdreader://doc/<windowId>/ prefix before Revision B so the PDF
+    // fixture verifies literal prose/code containing that prefix is never rewritten to print-doc.
+    const liveImgSrcBeforeRevB = await docRun.page.getByAltText('تصویر محلی').getAttribute('src');
+    assert.match(liveImgSrcBeforeRevB, /^mdreader:\/\/doc\/\d+\/[a-f0-9]{24}$/);
+    const literalDocPrefix = liveImgSrcBeforeRevB.slice(0, liveImgSrcBeforeRevB.lastIndexOf('/') + 1);
+    const literalParagraphText = `مثال آدرس محلی: ${literalDocPrefix}0123456789abcdef01234567`;
+    const literalCodeText = `const exampleUrl = "${literalDocPrefix}0123456789abcdef01234567";`;
+
     // Save PDF revision-race check: hold mocked Save dialog open while the document changes from A -> B
-    // (reordered diagrams + updated heading + local image), verify NO stale/mixed PDF is written,
-    // then retry and verify the exported PDF reflects revision B.
+    // (reordered diagrams + updated heading + literal doc URL in prose/code + local image), verify NO
+    // stale/mixed PDF is written, then retry and verify the exported PDF reflects Revision B accurately.
     const stalePdfOut = path.join(tmp, 'stale-should-not-exist.pdf');
     const pdfOut = path.join(tmp, 'exported.pdf');
     await docRun.app.evaluate(({ dialog }, target) => {
@@ -227,11 +235,17 @@ test('packaged Windows app launches empty state, enforces strict security sandbo
       wait();
     }));
 
-    // Mutate document on disk to Revision B with reordered diagrams while dialog is open.
+    // Mutate document on disk to Revision B with reordered diagrams and literal doc URL prefix while dialog is open.
     const revBMarkdown = [
       '# نسخه دوم سند پی‌دی‌اف',
       '',
       'UNIQUE_REV_B_TOKEN_98765',
+      '',
+      literalParagraphText,
+      '',
+      '```js',
+      literalCodeText,
+      '```',
       '',
       '```mermaid',
       'flowchart LR',
@@ -260,7 +274,7 @@ test('packaged Windows app launches empty state, enforces strict security sandbo
     assert.equal(fs.existsSync(canceledPdf), false);
 
     // Retry Save PDF on Revision B -> capture the hidden print BrowserWindow DOM before printToPDF
-    // and assert it contains Revision B heading/text, reordered diagram, and loaded local raster image.
+    // and assert literal prose/code stay byte-for-byte unchanged while only the real <img> uses print-doc.
     await docRun.app.evaluate(({ app, dialog }, target) => {
       globalThis.__capturedPrintDom = null;
       app.once('browser-window-created', (_event, win) => {
@@ -268,9 +282,12 @@ test('packaged Windows app launches empty state, enforces strict security sandbo
         win.webContents.printToPDF = async (opts) => {
           globalThis.__capturedPrintDom = await win.webContents.executeJavaScript(`(() => ({
             text: document.getElementById('content')?.innerText || '',
+            paragraphs: [...document.querySelectorAll('#content p')].map((el) => el.textContent),
+            codeBlocks: [...document.querySelectorAll('#content pre code')].map((el) => el.textContent.trim()),
             dir: document.getElementById('content')?.getAttribute('dir'),
             images: [...document.images].map((img) => ({
               alt: img.alt,
+              src: img.src,
               srcPrefix: img.src.slice(0, 32),
               width: img.naturalWidth,
               svgText: img.src.startsWith('data:image/svg+xml;base64,') ? atob(img.src.slice(26)) : '',
@@ -293,12 +310,129 @@ test('packaged Windows app launches empty state, enforces strict security sandbo
     assert.match(capturedPrint.text, /نسخه دوم سند پی‌دی‌اف/);
     assert.match(capturedPrint.text, /UNIQUE_REV_B_TOKEN_98765/);
     assert.doesNotMatch(capturedPrint.text, /راهنمای استقرار/);
+    assert.ok(
+      capturedPrint.paragraphs.includes(literalParagraphText),
+      `plain paragraph containing ${literalDocPrefix} must remain byte-for-byte unchanged in print DOM`
+    );
+    assert.ok(
+      capturedPrint.codeBlocks.includes(literalCodeText),
+      `fenced code block containing ${literalDocPrefix} must remain byte-for-byte unchanged in print DOM`
+    );
+    assert.equal(capturedPrint.text.includes('mdreader://print-doc/'), false, 'print-doc URL must never leak into document text');
     const diagramImg = capturedPrint.images.find((i) => i.srcPrefix.startsWith('data:image/svg+xml;base64,'));
     const localImg = capturedPrint.images.find((i) => i.srcPrefix.startsWith('mdreader://print-doc/'));
     assert.ok(diagramImg && diagramImg.width > 0, 'Revision B Mermaid diagram must render in print window');
     assert.match(diagramImg.svgText, /SecondFirst/);
     assert.doesNotMatch(diagramImg.svgText, /Application/);
     assert.ok(localImg && localImg.width > 0, 'Local raster image must load via scoped mdreader://print-doc/ token');
+    assert.match(localImg.src, /^mdreader:\/\/print-doc\/[a-f0-9]{24}\/[a-f0-9]{24}$/);
+
+    // Print lifecycle hardening: canceled native print stays clean (no error status), failed native print
+    // surfaces an error, and stalled print window load/readiness times out cleanly without blocking a later export.
+    await docRun.app.evaluate(({ app }) => {
+      globalThis.__canceledPrintWin = null;
+      app.once('browser-window-created', (_event, win) => {
+        globalThis.__canceledPrintWin = win;
+        win.webContents.print = (_opts, cb) => setTimeout(() => cb(false, 'cancelled'), 20);
+      });
+    });
+    await docRun.page.locator('#print').click();
+    await docRun.app.evaluate(() => new Promise((resolve, reject) => {
+      const deadline = Date.now() + 15_000;
+      const check = () => {
+        if (globalThis.__canceledPrintWin && globalThis.__canceledPrintWin.isDestroyed()) return resolve(true);
+        if (Date.now() > deadline) return reject(new Error('Canceled print window did not close'));
+        setTimeout(check, 25);
+      };
+      check();
+    }));
+    assert.doesNotMatch(
+      await docRun.page.locator('#reader-status').innerText(),
+      /Could not print/i,
+      'canceled native print dialog must not report a print error'
+    );
+
+    await docRun.app.evaluate(({ app }) => {
+      app.once('browser-window-created', (_event, win) => {
+        win.webContents.print = (_opts, cb) => setTimeout(() => cb(false, 'failed'), 20);
+      });
+    });
+    await docRun.page.locator('#print').click();
+    await docRun.page.waitForFunction(() => /Could not print document/.test(document.getElementById('reader-status').textContent), { timeout: 15_000 });
+
+    // Stalled printWin.loadURL -> must time out within the bounded load+ready phase and clean up printWin.
+    const stalledPdfOut = path.join(tmp, 'stalled-should-not-exist.pdf');
+    await docRun.app.evaluate(({ app, dialog }, target) => {
+      globalThis.__stalledPrintWin = null;
+      app.once('browser-window-created', (_event, win) => {
+        globalThis.__stalledPrintWin = win;
+        win.loadURL = () => new Promise(() => {});
+      });
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+    }, stalledPdfOut);
+    await docRun.page.locator('#save-pdf').click();
+    await docRun.page.waitForFunction(() => /Could not save PDF/.test(document.getElementById('reader-status').textContent), { timeout: 20_000 });
+    assert.equal(await docRun.app.evaluate(() => globalThis.__stalledPrintWin?.isDestroyed() === true), true, 'timed-out print window must be destroyed');
+    assert.equal(fs.existsSync(stalledPdfOut), false, 'timed-out export must not write PDF');
+
+    // Subsequent Save PDF after timeout must succeed cleanly (exporting guard reset).
+    const postTimeoutPdf = path.join(tmp, 'after-timeout.pdf');
+    await docRun.app.evaluate(({ dialog }, target) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+    }, postTimeoutPdf);
+    await docRun.page.locator('#save-pdf').click();
+    await docRun.page.waitForFunction(() => /Saved PDF to after-timeout\.pdf/.test(document.getElementById('reader-status').textContent), { timeout: 30_000 });
+    assert.match(fs.readFileSync(postTimeoutPdf).subarray(0, 5).toString('ascii'), /^%PDF-/);
+
+    // Owner-window close while a hidden print window is stalled during readiness must immediately destroy it.
+    const [secondPage] = await Promise.all([
+      docRun.app.waitForEvent('window'),
+      docRun.app.evaluate(({ Menu }) => {
+        const fileMenu = Menu.getApplicationMenu().items[0].submenu;
+        fileMenu.items.find((item) => /New Window/.test(item.label)).click();
+      }),
+    ]);
+    await secondPage.waitForLoadState('domcontentloaded');
+    await secondPage.locator('#empty-state').waitFor({ state: 'visible', timeout: 15_000 });
+    await docRun.app.evaluate(({ dialog }, target) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [target] });
+    }, mainMd);
+    await secondPage.locator('#empty-open').click();
+    await secondPage.locator('#content h1').filter({ hasText: 'نسخه دوم سند پی‌دی‌اف' }).waitFor({ state: 'visible', timeout: 15_000 });
+    await docRun.app.evaluate(({ app, dialog }, target) => {
+      globalThis.__ownerClosePrintWin = null;
+      globalThis.__ownerCloseReadinessStarted = false;
+      app.once('browser-window-created', (_event, win) => {
+        globalThis.__ownerClosePrintWin = win;
+        win.webContents.executeJavaScript = () => {
+          globalThis.__ownerCloseReadinessStarted = true;
+          return new Promise(() => {});
+        };
+      });
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+    }, path.join(tmp, 'owner-closed.pdf'));
+    await secondPage.locator('#save-pdf').click();
+    await docRun.app.evaluate(() => new Promise((resolve, reject) => {
+      const deadline = Date.now() + 8000;
+      const check = () => {
+        if (globalThis.__ownerCloseReadinessStarted) return resolve(true);
+        if (Date.now() > deadline) return reject(new Error('Hidden print window never reached readiness wait'));
+        setTimeout(check, 20);
+      };
+      check();
+    }));
+    const closeStart = performance.now();
+    await secondPage.close();
+    await docRun.app.evaluate(() => new Promise((resolve, reject) => {
+      const deadline = Date.now() + 3000;
+      const check = () => {
+        if (globalThis.__ownerClosePrintWin?.isDestroyed()) return resolve(true);
+        if (Date.now() > deadline) return reject(new Error('Hidden print window was not destroyed on owner close'));
+        setTimeout(check, 20);
+      };
+      check();
+    }));
+    assert.ok(performance.now() - closeStart < 3000, 'owner close must destroy hidden print window promptly rather than waiting for readiness timeout');
 
     // Verify rejected external openExternal does not crash the app and another file can still open afterward.
     await docRun.app.evaluate(({ shell }) => {

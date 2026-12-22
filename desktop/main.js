@@ -36,6 +36,7 @@ const {
   isTrustedSender,
   resolveStaticAppAsset,
   revalidateLocalRaster,
+  scopePrintImageUrls,
   validDesktopMessage,
   validateLocalMarkdownFile,
 } = require('./lib/security');
@@ -356,23 +357,47 @@ function openExternalEditor(state) {
   }
 }
 
-function waitForPrintReady(webContents, timeoutMs = PRINT_READY_TIMEOUT_MS) {
+async function loadAndWaitForPrintReady(printWin, url, timeoutMs = PRINT_READY_TIMEOUT_MS) {
   let timer;
-  const poll = webContents.executeJavaScript(
-    `new Promise((resolve, reject) => {
-      const deadline = Date.now() + ${Number(timeoutMs)};
-      const check = () => {
-        if (window.__mdReaderPrintReady) return resolve(true);
-        if (Date.now() >= deadline) return reject(new Error('Print readiness timed out'));
-        setTimeout(check, 25);
-      };
-      check();
-    })`
-  );
-  const guard = new Promise((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error('Print readiness timed out')), timeoutMs + 500);
+  let onClosed;
+  let settled = false;
+  const abort = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('Print readiness timed out'));
+    }, timeoutMs);
+    onClosed = () => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('Print window closed'));
+    };
+    printWin.once('closed', onClosed);
   });
-  return Promise.race([poll, guard]).finally(() => clearTimeout(timer));
+  const run = (async () => {
+    await printWin.loadURL(url);
+    if (settled || printWin.isDestroyed()) throw new Error('Print window closed');
+    await printWin.webContents.executeJavaScript(
+      `new Promise((resolve) => {
+        const check = () => {
+          if (window.__mdReaderPrintReady) return resolve(true);
+          setTimeout(check, 25);
+        };
+        check();
+      })`
+    );
+  })();
+  run.catch(() => {});
+  abort.catch(() => {});
+  try {
+    await Promise.race([run, abort]);
+  } finally {
+    settled = true;
+    clearTimeout(timer);
+    if (onClosed && !printWin.isDestroyed()) {
+      printWin.removeListener('closed', onClosed);
+    }
+  }
 }
 
 async function exportDocument(state, mode, message) {
@@ -402,6 +427,12 @@ async function exportDocument(state, mode, message) {
   state.exporting = true;
   let printToken = null;
   let printWin = null;
+  let ownerClosed = false;
+  const onOwnerClosed = () => {
+    ownerClosed = true;
+    if (printWin && !printWin.isDestroyed()) printWin.destroy();
+  };
+  state.window.once('closed', onOwnerClosed);
   try {
     let pdfTarget = null;
     if (mode === 'pdf') {
@@ -411,7 +442,7 @@ async function exportDocument(state, mode, message) {
         defaultPath: path.join(path.dirname(snapshot.filePath), `${base}.pdf`),
         filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
       });
-      if (state.window.isDestroyed() || picked.canceled || !picked.filePath) return;
+      if (ownerClosed || state.window.isDestroyed() || picked.canceled || !picked.filePath) return;
       if (state.revision !== snapshot.revision || state.filePath !== snapshot.filePath) {
         send(state, { type: 'status', value: 'Document changed, try again.' });
         return;
@@ -419,9 +450,9 @@ async function exportDocument(state, mode, message) {
       pdfTarget = picked.filePath;
     }
 
+    if (ownerClosed || state.window.isDestroyed()) return;
     printToken = crypto.randomBytes(12).toString('hex');
-    const docPrefix = `${APP_SCHEME}://doc/${snapshot.windowId}/`;
-    const scopedHtml = snapshot.html.split(docPrefix).join(`${APP_SCHEME}://print-doc/${printToken}/`);
+    const scopedHtml = scopePrintImageUrls(snapshot.html, snapshot.windowId, printToken, snapshot.imageTokens);
     const nonce = crypto.randomBytes(16).toString('base64url');
     const html = printPage({
       html: scopedHtml,
@@ -455,11 +486,10 @@ async function exportDocument(state, mode, message) {
     });
     printWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     printWin.webContents.on('will-navigate', (event) => event.preventDefault());
+    if (ownerClosed || state.window.isDestroyed()) return;
 
-    await printWin.loadURL(`${APP_SCHEME}://print/${printToken}`);
-    if (state.window.isDestroyed() || printWin.isDestroyed()) return;
-    await waitForPrintReady(printWin.webContents, PRINT_READY_TIMEOUT_MS);
-    if (state.window.isDestroyed() || printWin.isDestroyed()) return;
+    await loadAndWaitForPrintReady(printWin, `${APP_SCHEME}://print/${printToken}`, PRINT_READY_TIMEOUT_MS);
+    if (ownerClosed || state.window.isDestroyed() || printWin.isDestroyed()) return;
 
     if (mode === 'pdf') {
       if (state.revision !== snapshot.revision || state.filePath !== snapshot.filePath) {
@@ -470,7 +500,7 @@ async function exportDocument(state, mode, message) {
         printBackground: true,
         pageSize: 'A4',
       });
-      if (state.window.isDestroyed()) return;
+      if (ownerClosed || state.window.isDestroyed()) return;
       if (state.revision !== snapshot.revision || state.filePath !== snapshot.filePath) {
         send(state, { type: 'status', value: 'Document changed, try again.' });
         return;
@@ -478,13 +508,29 @@ async function exportDocument(state, mode, message) {
       await fs.promises.writeFile(pdfTarget, pdfBytes);
       send(state, { type: 'status', value: `Saved PDF to ${path.basename(pdfTarget)}.` });
     } else {
-      await new Promise((resolve) => {
-        printWin.webContents.print({ silent: false, printBackground: true }, () => resolve());
+      await new Promise((resolve, reject) => {
+        let settled = false;
+        const onPrintClosed = () => finish(resolve);
+        const finish = (fn, arg) => {
+          if (settled) return;
+          settled = true;
+          if (printWin && !printWin.isDestroyed()) printWin.removeListener('closed', onPrintClosed);
+          fn(arg);
+        };
+        printWin.once('closed', onPrintClosed);
+        printWin.webContents.print({ silent: false, printBackground: true }, (success, failureReason) => {
+          if (success) return finish(resolve);
+          if (!failureReason || /^cancel/i.test(String(failureReason))) return finish(resolve);
+          finish(reject, new Error(String(failureReason)));
+        });
       });
     }
   } catch {
-    send(state, { type: 'status', value: mode === 'pdf' ? 'Could not save PDF.' : 'Could not open print dialog.' });
+    if (!ownerClosed && !state.window.isDestroyed()) {
+      send(state, { type: 'status', value: mode === 'pdf' ? 'Could not save PDF.' : 'Could not print document.' });
+    }
   } finally {
+    if (!state.window.isDestroyed()) state.window.removeListener('closed', onOwnerClosed);
     if (printToken) printSnapshots.delete(printToken);
     if (printWin && !printWin.isDestroyed()) printWin.destroy();
     state.exporting = false;

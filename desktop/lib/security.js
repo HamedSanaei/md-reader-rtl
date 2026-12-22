@@ -130,6 +130,26 @@ function isAllowedNetworkRequest(url) {
   return typeof url === 'string' && (/^mdreader:\/\//i.test(url) || /^data:/i.test(url));
 }
 
+function scopePrintImageUrls(html, windowId, printToken, imageTokens) {
+  if (typeof html !== 'string' || !imageTokens || imageTokens.size === 0) return html;
+  const prefix = `${APP_SCHEME}://doc/${windowId}/`;
+  const replacementPrefix = `${APP_SCHEME}://print-doc/${printToken}/`;
+  return html.replace(/<img\b((?:\s+[a-zA-Z_:][\w:.-]*="[^"]*")*)(\s*\/?>)/g, (tag, attrs, close) => {
+    let isDocImg = false;
+    attrs.replace(/\s+([a-zA-Z_:][\w:.-]*)="([^"]*)"/g, (_match, name, val) => {
+      if (name === 'class' && val === 'document-image') isDocImg = true;
+    });
+    if (!isDocImg) return tag;
+    const rewritten = attrs.replace(/(\s+)([a-zA-Z_:][\w:.-]*)="([^"]*)"/g, (match, ws, name, val) => {
+      if (name !== 'src' || !val.startsWith(prefix)) return match;
+      const token = val.slice(prefix.length);
+      if (!/^[a-f0-9]{24}$/.test(token) || !imageTokens.has(token)) return match;
+      return `${ws}src="${replacementPrefix}${token}"`;
+    });
+    return `<img${rewritten}${close}`;
+  });
+}
+
 function desktopCsp(nonce) {
   return [
     "default-src 'none'",
@@ -189,6 +209,7 @@ module.exports = {
   mimeForRaster,
   resolveStaticAppAsset,
   revalidateLocalRaster,
+  scopePrintImageUrls,
   storeVersionFromSemver,
   validDesktopMessage,
   validateLocalMarkdownFile,

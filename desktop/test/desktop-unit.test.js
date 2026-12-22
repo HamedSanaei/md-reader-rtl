@@ -21,10 +21,13 @@ const {
   mimeForRaster,
   resolveStaticAppAsset,
   revalidateLocalRaster,
+  scopePrintImageUrls,
   storeVersionFromSemver,
   validDesktopMessage,
   validateLocalMarkdownFile,
 } = require('../lib/security');
+const { decodeXmlEntities, verifyAppxManifest } = require('../scripts/check-appx');
+const { render } = require('../../src/render');
 const { shell } = require('../../src/shell');
 
 test('desktop security validates IPC senders, messages, network requests, and CSP', () => {
@@ -213,10 +216,115 @@ test('desktop local raster token revalidation denies symlink/junction replacemen
   fs.mkdirSync(subDir, { recursive: true });
   assert.equal(revalidateLocalRaster(tokenEntry), null, 'missing file must be denied');
 
-  // Restore file exceeding conservative size bound -> must be denied.
+  // Truncate temporary file to MAX_RASTER_BYTES + 1 -> must be denied; truncate back to allowed sizes -> accepted.
   fs.writeFileSync(localImg, pixel);
-  const huge = Buffer.alloc(10);
-  assert.ok(MAX_RASTER_BYTES >= 10 * 1024 * 1024 && huge.length < MAX_RASTER_BYTES);
+  fs.truncateSync(localImg, MAX_RASTER_BYTES + 1);
+  assert.equal(revalidateLocalRaster(tokenEntry), null, 'file exceeding MAX_RASTER_BYTES must be denied');
+  fs.truncateSync(localImg, MAX_RASTER_BYTES);
+  assert.equal(revalidateLocalRaster(tokenEntry)?.size, MAX_RASTER_BYTES, 'file at MAX_RASTER_BYTES boundary must be accepted');
+  fs.truncateSync(localImg, pixel.length);
+  assert.equal(revalidateLocalRaster(tokenEntry)?.size, pixel.length, 'restored small raster must be accepted');
+});
+
+test('scopePrintImageUrls rewrites only approved generated document-image src attributes and preserves literal document content', () => {
+  const approvedToken = 'abcdef0123456789abcdef01';
+  const unapprovedToken = '111111111111111111111111';
+  const printToken = 'fedcba9876543210fedcba98';
+  const literalDocUrl = `mdreader://doc/1/${approvedToken}`;
+  const markdown = [
+    '---',
+    `note: ${literalDocUrl}`,
+    '---',
+    '',
+    `Literal paragraph: ${literalDocUrl} and mdreader://doc/1/`,
+    '',
+    '```html',
+    `<img src="${literalDocUrl}" class="document-image">`,
+    '```',
+    '',
+    '```mermaid',
+    `flowchart LR\n  A["${literalDocUrl}"] --> B[Done]`,
+    '```',
+    '',
+    `[Literal link](https://example.com/?ref=${encodeURIComponent(literalDocUrl)})`,
+    `![alt with ${literalDocUrl}](local.png "title ${literalDocUrl}")`,
+  ].join('\n');
+
+  const rendered = render(markdown, {
+    resolveImage: (src) => (src === 'local.png' ? literalDocUrl : null),
+  });
+  const imageTokens = new Map([[approvedToken, { href: 'local.png' }]]);
+  const syntheticExtra = [
+    `<p>Plain contiguous ${literalDocUrl} and mdreader://doc/1/</p>`,
+    `<pre><code>${literalDocUrl}</code></pre>`,
+    `<img src="mdreader://doc/1/${unapprovedToken}" class="document-image">`,
+    `<img src="${literalDocUrl}" class="other">`,
+    `<a href="${literalDocUrl}">link</a>`,
+  ].join('');
+  const scoped = scopePrintImageUrls(rendered.html + syntheticExtra, 1, printToken, imageTokens);
+
+  // Only the single approved generated document-image src attribute changes; every other byte stays identical.
+  const expected = rendered.html.replace(
+    `<img src="${literalDocUrl}"`,
+    `<img src="mdreader://print-doc/${printToken}/${approvedToken}"`
+  ) + syntheticExtra;
+  assert.equal(scoped, expected);
+  assert.match(scoped, new RegExp(`<img src="mdreader://print-doc/${printToken}/${approvedToken}"`));
+  assert.match(scoped, new RegExp(`alt="alt with ${literalDocUrl}"`));
+  assert.match(scoped, new RegExp(`title="title ${literalDocUrl}"`));
+  assert.match(scoped, new RegExp(`note: ${literalDocUrl}`));
+  assert.ok(scoped.includes(`<p>Plain contiguous ${literalDocUrl} and mdreader://doc/1/</p>`));
+  assert.ok(scoped.includes(`<pre><code>${literalDocUrl}</code></pre>`));
+  assert.ok(scoped.includes(`<img src="mdreader://doc/1/${unapprovedToken}" class="document-image">`));
+  assert.ok(scoped.includes(`<img src="${literalDocUrl}" class="other">`));
+  assert.ok(scoped.includes(`<a href="${literalDocUrl}">link</a>`));
+});
+
+test('AppX manifest verifier decodes XML entities and enforces default ApplicationId', () => {
+  assert.equal(decodeXmlEntities('Hamed &amp; Sons &quot;RTL&quot; &lt;1&gt; &apos;ok&apos; &#38; &#x26;'), 'Hamed & Sons "RTL" <1> \'ok\' & &');
+  assert.equal(decodeXmlEntities('&amp;lt;'), '&lt;', 'must decode in a single pass without double-decoding');
+
+  const makeManifest = ({
+    name = 'HamedSanaei.MdReaderRTL',
+    publisher = 'CN=Hamed &amp; Co, O=Example &apos;Org&apos;',
+    publisherDisplay = 'Hamed &amp; Co',
+    appId = 'MdReaderRTL',
+  } = {}) => `<?xml version="1.0" encoding="utf-8"?>
+<Package>
+  <Identity Name="${name}" Publisher="${publisher}" Version="1.2.4.0" ProcessorArchitecture="x64" />
+  <Properties><PublisherDisplayName>${publisherDisplay}</PublisherDisplayName></Properties>
+  <Applications>
+    <Application Id="${appId}" Executable="app\\Md Reader RTL.exe" EntryPoint="Windows.FullTrustApplication">
+      <Extensions><uap:Extension><uap:FileTypeAssociation><uap:SupportedFileTypes><uap:FileType>.md</uap:FileType><uap:FileType>.markdown</uap:FileType></uap:SupportedFileTypes></uap:FileTypeAssociation></uap:Extension></Extensions>
+    </Application>
+  </Applications>
+  <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>
+</Package>`;
+
+  // Decoded values match raw env strings; default ApplicationId ('MdReaderRTL') passes when MS_STORE_APPLICATION_ID is unset.
+  const verified = verifyAppxManifest(makeManifest(), {
+    version: '0.2.4',
+    env: {
+      MS_STORE_IDENTITY_NAME: 'HamedSanaei.MdReaderRTL',
+      MS_STORE_PUBLISHER: "CN=Hamed & Co, O=Example 'Org'",
+      MS_STORE_PUBLISHER_DISPLAY_NAME: 'Hamed & Co',
+    },
+  });
+  assert.equal(verified.actualPublisherDisplay, 'Hamed & Co');
+  assert.equal(verified.actualAppId, 'MdReaderRTL');
+
+  // Wrong ApplicationId must fail even when MS_STORE_APPLICATION_ID is unset.
+  assert.throws(
+    () => verifyAppxManifest(makeManifest({ appId: 'UnexpectedAppId' }), { version: '0.2.4', env: {} }),
+    /Application Id mismatch/
+  );
+
+  // Explicit MS_STORE_APPLICATION_ID override matches decoded attribute value.
+  const custom = verifyAppxManifest(makeManifest({ appId: 'CustomId' }), {
+    version: '0.2.4',
+    env: { MS_STORE_APPLICATION_ID: 'CustomId' },
+  });
+  assert.equal(custom.actualAppId, 'CustomId');
 });
 
 test('config store cleans temporary files on failed rename and handles async editor spawn errors', async (t) => {
