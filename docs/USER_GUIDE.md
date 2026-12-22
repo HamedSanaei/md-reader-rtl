@@ -1,6 +1,15 @@
 # User guide
 
-Open Markdown in desktop VS Code and choose **Md Reader RTL: Open in Viewer** when needed. Use **Auto**, **RTL**, or **LTR** to control prose direction. The setting is saved per document. **Edit Source** opens text beside the reader.
+Open Markdown in desktop VS Code (or the standalone Windows app) and choose **Md Reader RTL: Open in Viewer** when needed. Use **Auto**, **RTL**, or **LTR** to control prose direction. The setting is saved per document. **Edit Source** opens text beside the reader in VS Code, or opens the document in Windows Notepad in the standalone Windows app.
+
+## Standalone Windows app
+
+- Choose **Open** (`Ctrl+O`), drag and drop a `.md` or `.markdown` file onto the window, or right-click a Markdown file in File Explorer and choose **Open with → Md Reader RTL**.
+- Paths containing Persian/Arabic characters and spaces are supported.
+- **Appearance** supports **System theme** (follows Windows Light/Dark live), **Light**, and **Dark**.
+- **Print** (`Ctrl+P`) prints directly; **Save PDF** (`Ctrl+Shift+P`) exports an A4 PDF with bundled fonts, images, math, and Mermaid diagrams.
+- Edits saved externally (for example in Notepad) reload automatically in the open reader window.
+- Preferences are stored locally in `%APPDATA%\md-reader-rtl-desktop\settings.json`.
 
 ## Outline and search
 
@@ -10,13 +19,13 @@ Open Markdown in desktop VS Code and choose **Md Reader RTL: Open in Viewer** wh
 
 ## Local assets
 
-Use relative links such as `../setup.md#پیکربندی` and images such as `![تصویر](<assets/نمونه اول.png>)`. Paths may use spaces, URL encoding, and non-Latin names. For Markdown links, a heading fragment opens that section in the reader. A fragment such as `#L15` opens line 15 in the source editor.
+Use relative links such as `../setup.md#پیکربندی` and images such as `![تصویر](<assets/نمونه اول.png>)`. Paths may use spaces, URL encoding, and non-Latin names. For Markdown links, a heading fragment opens that section in the reader. In VS Code, a fragment such as `#L15` opens line 15 in the source editor.
 
-Documents inside a workspace can refer to assets within the same workspace folder. Standalone files use the document's folder. Missing, remote, or unsupported images display their alt text in an unavailable-image label. Use PNG, JPEG, WebP, GIF, AVIF, BMP, or ICO for embedded images.
+Documents inside a VS Code workspace can refer to assets within the same workspace folder. Standalone files (in VS Code and the Windows app) use the document's folder. Missing, remote, or unsupported images display their alt text in an unavailable-image label. Use PNG, JPEG, WebP, GIF, AVIF, BMP, or ICO for embedded images.
 
 ## Settings
 
-Search VS Code Settings for **Md Reader RTL**.
+In VS Code, search Settings for **Md Reader RTL**.
 
 | Setting | Default | Values |
 | --- | --- | --- |
@@ -31,16 +40,13 @@ Search VS Code Settings for **Md Reader RTL**.
 ## Print and save a PDF
 
 1. Finish any source edits and wait for the viewer to refresh.
-2. Choose **Print**. The extension renders the diagrams and opens a local HTML page in your default browser.
-3. In the print dialog, select your printer or **Save as PDF**. Use landscape or adjust the scale for exceptionally wide tables. Select browser headers and footers if you want page numbers.
-4. If the dialog does not open automatically, use Ctrl+P or Cmd+P in the browser tab.
-
-Print uses light paper colors and the current type size, direction and fonts. Table cells and long code lines wrap for pagination. Browser defaults determine paper size. Available local assets are loaded directly from disk.
+2. In VS Code, choose **Print** to open a local HTML page in your default browser and pick your printer or **Save as PDF**. In the standalone Windows app, choose **Print** (`Ctrl+P`) or **Save PDF** (`Ctrl+Shift+P`).
+3. Print uses light paper colors and the current type size, direction, and fonts. Table cells and long code lines wrap for pagination.
 
 ## Troubleshooting
 
-- If a link or image is unavailable, check its path and the workspace folder boundary. Windows network shares are excluded from asset resolution.
-- If a diagram shows its source, check the language fence and Mermaid syntax. Use the bundled diagram types and remove configuration directives from the fence.
+- If a link or image is unavailable, check its path and folder boundary. Windows network shares (UNC paths) are excluded from asset resolution.
+- If a diagram shows its source, check the language fence, Mermaid syntax, and ensure any `%%{init: {...}}%%` directive uses valid JSON on its own line. Unsupported configuration keys are ignored with a note below the diagram.
 - If an equation shows its source, check the delimiters and KaTeX command support.
 - If print shows a missing image, reopen the Markdown from its local folder and confirm the image still exists.
-- If another Markdown preview extension changes which tab opens, use **Open in Viewer** explicitly or switch off automatic opening in one of the extensions.
+- If another Markdown preview extension changes which tab opens in VS Code, use **Open in Viewer** explicitly or switch off automatic opening in one of the extensions.

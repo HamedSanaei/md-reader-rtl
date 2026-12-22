@@ -44,3 +44,40 @@ jobs:
           name: md-reader-rtl-hs-${{ runner.os }}
           path: release/md-reader-rtl-hs.vsix
           if-no-files-found: error
+
+  desktop-windows:
+    name: Desktop Windows (x64)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix desktop
+      - name: Verify desktop manifest version matches root
+        shell: pwsh
+        run: |
+          $rootVersion = node -p 'require("./package.json").version'
+          $desktopVersion = node -p 'require("./desktop/package.json").version'
+          if ($rootVersion -ne $desktopVersion) { throw "Version mismatch: root=$rootVersion desktop=$desktopVersion" }
+      - run: npm test --prefix desktop
+      - run: npm run build:nsis --prefix desktop
+      - run: npm run test:packaged --prefix desktop
+      - name: Verify packaged Windows installer asset
+        shell: pwsh
+        run: |
+          $version = node -p 'require("./package.json").version'
+          $exe = "desktop/release/MdReaderRTL-$version-win-x64-setup.exe"
+          node scripts/desktop-release-assets.js prepare-installer $exe release/desktop-check
+          node scripts/desktop-release-assets.js verify-installer release/desktop-check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: md-reader-rtl-desktop-windows
+          path: release/desktop-check/
+          if-no-files-found: error

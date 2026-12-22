@@ -68,7 +68,15 @@ async function build() {
       platform: 'node',
       format: 'cjs',
       target: 'node18',
-      external: ['vscode'],
+      external: ['vscode', './render'],
+    }),
+    esbuild.build({
+      ...common,
+      entryPoints: ['src/render.js'],
+      outfile: 'dist/render.js',
+      platform: 'node',
+      format: 'cjs',
+      target: 'node18',
     }),
     esbuild.build({
       ...common,

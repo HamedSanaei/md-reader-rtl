@@ -3,7 +3,6 @@ const vscode = require('vscode');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { render } = require('./render');
 const { shell } = require('./shell');
 const { classifyLink, splitLink, validMessage } = require('./policy');
 const { localPaths } = require('./resources');
@@ -14,6 +13,12 @@ const VIEW_TYPE = 'mdReaderRtl.viewer';
 const RENDER_DELAY_MS = 150;
 const MARKDOWN_FILE = /\.(md|markdown)$/i;
 const sourceUris = new Set(); // Selected text tabs stay text until that tab closes.
+let renderer;
+
+function loadRenderer() {
+  renderer ??= require('./render');
+  return renderer;
+}
 
 function resources(document) {
   if (document.uri.scheme !== 'file') return { resolve: () => null };
@@ -59,6 +64,7 @@ class Provider {
 
   renderDocument(document, mode, resolve, toUrl) {
     const images = new Map();
+    const { render } = loadRenderer();
     return render(document.getText(), {
       mode,
       resolveImage: (source) => {
@@ -360,7 +366,10 @@ function activate(context) {
     const tab = group.activeTab;
     if (tab && isMarkdownTextTab(tab)) switchToViewer(tab.input.uri, group.viewColumn);
   }
-  return { getLastRender: () => provider.lastRender };
+  return {
+    getLastRender: () => provider.lastRender,
+    isRendererLoaded: () => Boolean(renderer),
+  };
 }
 
 function deactivate() {}

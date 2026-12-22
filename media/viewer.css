@@ -57,6 +57,7 @@ body {
 }
 
 body.vscode-dark,
+body.system-dark[data-appearance="auto"],
 body.vscode-high-contrast:not(.vscode-high-contrast-light),
 body[data-appearance="dark"]:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   --syntax-comment: #b8c5d7;
@@ -90,7 +91,8 @@ body.print-page {
   color-scheme: light;
 }
 
-body[data-appearance="dark"]:not(.vscode-high-contrast, .vscode-high-contrast-light) {
+body[data-appearance="dark"]:not(.vscode-high-contrast, .vscode-high-contrast-light),
+body.system-dark[data-appearance="auto"]:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   --bg: var(--dark-bg);
   --text: var(--dark-text);
   --muted: var(--dark-muted);
@@ -222,6 +224,44 @@ button[aria-pressed="true"], button[aria-expanded="true"] {
 #outline a:hover { background: var(--hover); }
 #outline a[aria-current] { background: var(--selected); color: var(--selected-text); font-weight: 650; }
 
+#empty-state {
+  grid-column: 2;
+  display: grid;
+  place-items: center;
+  min-block-size: calc(100vh - var(--toolbar-height, 50px));
+  padding: 24px;
+}
+
+.empty-card {
+  max-inline-size: 520px;
+  inline-size: 100%;
+  padding: 28px 30px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  text-align: center;
+}
+
+.empty-card h1 {
+  margin: 0 0 12px;
+  font-size: 1.65em;
+  line-height: 1.3;
+}
+
+.empty-card p {
+  margin: 0.6em 0;
+  color: var(--muted);
+}
+
+.empty-card button {
+  margin-block-start: 14px;
+  padding: 6px 16px;
+  background: var(--selected);
+  border-color: var(--focus);
+  color: var(--selected-text);
+  font-weight: 600;
+}
+
 main#content {
   grid-column: 2;
   inline-size: 100%;
@@ -351,6 +391,11 @@ main#content .diagram {
 }
 main#content .diagram-image { display: block; margin-inline: auto; }
 main#content .diagram-feedback { color: var(--muted); }
+main#content .diagram-warning {
+  margin-block-start: 0.45em;
+  font-size: 0.85em;
+  color: var(--warning);
+}
 main#content .diagram-export {
   margin-block-start: 0.65em;
   font: 12px var(--vscode-font-family, system-ui), sans-serif;
@@ -397,7 +442,7 @@ main#content .diagram-export {
   @page { margin: 17mm 16mm; }
   :root { scroll-padding: 0; }
   body { background: white; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  #toolbar, #outline, .copy-code, .diagram-export, .diagram-feedback, .copy-buffer, .screen-reader-only {
+  #toolbar, #outline, #empty-state, .copy-code, .diagram-export, .diagram-feedback, .diagram-warning, .copy-buffer, .screen-reader-only {
     display: none !important;
   }
   #reader-layout { display: block; }

@@ -5,6 +5,7 @@
 !LICENSE
 !NOTICE.md
 !dist/extension.js
+!dist/render.js
 !dist/diagrams.js
 !dist/chunks/**
 !dist/katex/**

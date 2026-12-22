@@ -39,8 +39,13 @@ assert.match(read('extension/media/fonts/OFL.txt'), /SIL OPEN FONT LICENSE/);
 assert.match(read('extension/dist/THIRD_PARTY_NOTICES.txt'), /mermaid.+MIT/);
 for (const item of [
   'media/fonts/Vazirmatn-Variable.woff2', 'media/viewer.js', 'media/viewer.css',
-  'media/navigation.js', 'dist/extension.js', 'dist/diagrams.js',
+  'media/navigation.js', 'dist/extension.js', 'dist/render.js', 'dist/diagrams.js',
 ]) read('extension/' + item);
+
+const extensionEntry = archive.getEntry('extension/dist/extension.js');
+assert.ok(extensionEntry.header.size < 64 * 1024, `dist/extension.js unexpectedly large (${extensionEntry.header.size} bytes)`);
+const extensionCode = read('extension/dist/extension.js');
+assert.match(extensionCode, /require\(["']\.\/render["']\)/, 'dist/extension.js must lazily require ./render');
 
 const katex = read('extension/dist/katex/katex.min.css');
 const fontUrls = [...katex.matchAll(/url\(["']?(fonts\/[^)"']+)/g)];
@@ -54,5 +59,5 @@ for (const bundle of ['extension/dist/diagrams.js', ...diagramFiles]) {
     assert.ok(archive.getEntry(path.posix.join(path.posix.dirname(bundle), asset)), 'missing bundled import ' + asset);
   }
 }
-assert.ok(!names.some((name) => /\/(?:node_modules|src|test|\.git)\//.test(name)), 'development files in VSIX');
+assert.ok(!names.some((name) => /\/(?:node_modules|src|test|desktop|\.git)\//.test(name)), 'development or desktop files in VSIX');
 console.log(`Verified ${packed.publisher}.${packed.name}@${packed.version}, notices, offline assets and the ${icon.header.size}-byte icon.`);

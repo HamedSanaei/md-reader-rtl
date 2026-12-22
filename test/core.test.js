@@ -9,7 +9,9 @@ const { localPaths } = require('../src/resources');
 const { readerSettings, typography } = require('../src/settings');
 const { printPage } = require('../src/print');
 const { shell } = require('../src/shell');
-const { isDiagramImage } = require('../src/diagram-policy');
+const {
+  MAX_DIRECTIVE_LENGTH, buildMermaidConfig, diagramSourceError, isDiagramImage, parseDiagramSource,
+} = require('../src/diagram-policy');
 
 test('link classification only admits explicit web/email, fragments, and relative files', () => {
   for (const href of ['https://example.org/', 'http://example.org/', 'mailto:docs@example.org']) {
@@ -99,4 +101,118 @@ test('webview shell escapes attributes and applies the CSP before executable cod
   assert.match(html, /href="a&quot;b"/);
   assert.match(html, /<script[^>]*nonce="abc"[^>]*src="viewer.js"/);
   assert.ok(html.indexOf('Content-Security-Policy') < html.indexOf('<script'));
+});
+
+test('Mermaid directive parser allows safe visual settings and strips directives cleanly', () => {
+  const issue22 = [
+    '%%{init: {"theme":"base","flowchart":{"curve":"linear","nodeSpacing":44,"rankSpacing":48}}}%%',
+    'flowchart TD',
+    '    A[Application] --> B[Database]',
+  ].join('\n');
+  const parsed = parseDiagramSource(issue22);
+  assert.equal(parsed.error, null);
+  assert.equal(parsed.warning, null);
+  assert.deepEqual(parsed.ignored, []);
+  assert.deepEqual(parsed.config, {
+    theme: 'base',
+    flowchart: { curve: 'linear', nodeSpacing: 44, rankSpacing: 48 },
+  });
+  assert.equal(parsed.source, 'flowchart TD\n    A[Application] --> B[Database]');
+  assert.doesNotMatch(parsed.source, /%%\{/);
+
+  const multiline = '%%{initialize:\n  {\n    "theme": "forest",\n    "flowchart": { "curve": "stepAfter" }\n  }\n}%%\r\nflowchart LR\r\n  A --> B';
+  const multiParsed = parseDiagramSource(multiline);
+  assert.equal(multiParsed.error, null);
+  assert.deepEqual(multiParsed.config, { theme: 'forest', flowchart: { curve: 'stepAfter' } });
+  assert.equal(multiParsed.source, 'flowchart LR\r\n  A --> B');
+
+  const plain = parseDiagramSource('flowchart LR\n  A --> B');
+  assert.equal(plain.error, null);
+  assert.deepEqual(plain.config, {});
+  assert.equal(plain.source, 'flowchart LR\n  A --> B');
+});
+
+test('Mermaid directive policy ignores unsafe/unsupported options and enforces mandatory security defaults', () => {
+  const mixed = [
+    '%%{init: {"theme":"base","securityLevel":"loose","secure":[],"themeCSS":"body{display:none}","themeVariables":{"primaryColor":"red"},"htmlLabels":true,"fontFamily":"url(https://evil.test)","maxEdges":99999,"maxTextSize":999999,"startOnLoad":true,"flowchart":{"curve":"linear","nodeSpacing":44,"rankSpacing":5000,"htmlLabels":true,"useMaxWidth":false,"nested":{"a":1}}}}%%',
+    'flowchart TD',
+    '  A --> B',
+  ].join('\n');
+  const parsed = parseDiagramSource(mixed);
+  assert.equal(parsed.error, null);
+  assert.deepEqual(parsed.config, { theme: 'base', flowchart: { curve: 'linear', nodeSpacing: 44 } });
+  assert.ok(parsed.ignored.includes('securityLevel'));
+  assert.ok(parsed.ignored.includes('secure'));
+  assert.ok(parsed.ignored.includes('themeCSS'));
+  assert.ok(parsed.ignored.includes('htmlLabels'));
+  assert.ok(parsed.ignored.includes('flowchart.htmlLabels'));
+  assert.ok(parsed.ignored.includes('flowchart.rankSpacing'));
+  assert.ok(parsed.ignored.includes('flowchart.nested'));
+  assert.match(parsed.warning, /^Ignored unsupported Mermaid configuration:/);
+
+  const built = buildMermaidConfig(parsed.config, 'dark', 'Vazirmatn, sans-serif');
+  assert.equal(built.securityLevel, 'strict');
+  assert.equal(built.startOnLoad, false);
+  assert.equal(built.htmlLabels, false);
+  assert.equal(built.maxEdges, 500);
+  assert.equal(built.maxTextSize, 40_000);
+  assert.equal(built.theme, 'base');
+  assert.equal(built.fontFamily, 'Vazirmatn, sans-serif');
+  assert.deepEqual(built.themeVariables, { fontFamily: 'Vazirmatn, sans-serif' });
+  assert.deepEqual(built.flowchart, { htmlLabels: false, curve: 'linear', nodeSpacing: 44 });
+
+  // Unexpected types for allowed keys are ignored cleanly rather than applied.
+  const badTypes = parseDiagramSource('%%{init: {"theme":123,"flowchart":"invalid"}}%%\nflowchart TD\n  A --> B');
+  assert.equal(badTypes.error, null);
+  assert.deepEqual(badTypes.config, {});
+  assert.deepEqual(badTypes.ignored, ['theme', 'flowchart']);
+
+  const badSpacing = parseDiagramSource('%%{init: {"flowchart":{"nodeSpacing":"44","rankSpacing":5,"curve":"invalidCurve"}}}%%\nflowchart TD\n  A --> B');
+  assert.equal(badSpacing.error, null);
+  assert.deepEqual(badSpacing.config, {});
+  assert.deepEqual(badSpacing.ignored, ['flowchart.nodeSpacing', 'flowchart.rankSpacing', 'flowchart.curve']);
+
+  // Fresh default config when no directive is supplied respects light/dark appearance.
+  assert.equal(buildMermaidConfig({}, 'dark', 'Vazirmatn').theme, 'dark');
+  assert.equal(buildMermaidConfig({}, 'light', 'Vazirmatn').theme, 'default');
+  assert.deepEqual(buildMermaidConfig({ securityLevel: 'loose', theme: 'unknown' }, 'light', 'Vazirmatn'), {
+    startOnLoad: false,
+    securityLevel: 'strict',
+    suppressErrorRendering: true,
+    htmlLabels: false,
+    arrowMarkerAbsolute: false,
+    maxTextSize: 40_000,
+    maxEdges: 500,
+    theme: 'default',
+    fontFamily: 'Vazirmatn',
+    themeVariables: { fontFamily: 'Vazirmatn' },
+    flowchart: { htmlLabels: false },
+  });
+});
+
+test('Mermaid directive parser fails closed on malformed, duplicate, oversized, frontmatter, and prototype-pollution inputs', () => {
+  const cases = [
+    ['YAML frontmatter', '---\nconfig:\n  theme: base\n---\nflowchart LR\n  A --> B', /frontmatter/i],
+    ['YAML frontmatter hidden after directive', '%%{init: {"theme":"base"}}%%\n---\nconfig:\n  securityLevel: loose\n---\nflowchart LR\n  A --> B', /frontmatter/i],
+    ['unclosed directive', '%%{init: {"theme":"base"}\nflowchart LR\n  A --> B', /missing closing/i],
+    ['invalid JSON syntax', "%%{init: {'theme': 'base'}}%%\nflowchart LR\n  A --> B", /valid JSON/i],
+    ['non-object JSON root', '%%{init: ["base"]}%%\nflowchart LR\n  A --> B', /JSON object/i],
+    ['unrecognized directive type', '%%{config: {"theme":"base"}}%%\nflowchart LR\n  A --> B', /Unsupported or malformed/i],
+    ['inline ambiguous directive', 'flowchart LR\n  A %%{init: {"theme":"base"}}%% --> B', /own line/i],
+    ['duplicate directives', '%%{init: {"theme":"base"}}%%\n%%{init: {"theme":"forest"}}%%\nflowchart LR\n  A --> B', /Multiple/i],
+    ['nested opening delimiter', '%%{init: {"a":"%%{"}}%%\nflowchart LR\n  A --> B', /Multiple/i],
+    ['oversized directive', `%%{init: {"note":"${'x'.repeat(MAX_DIRECTIVE_LENGTH)}"}}%%\nflowchart LR\n  A --> B`, /size limit/i],
+    ['top-level __proto__', '%%{init: {"__proto__":{"polluted":true},"theme":"base"}}%%\nflowchart LR\n  A --> B', /forbidden property/i],
+    ['nested constructor', '%%{init: {"flowchart":{"constructor":{"prototype":{"x":1}}}}}%%\nflowchart LR\n  A --> B', /forbidden property/i],
+    ['prototype key in array', '%%{init: {"extra":[{"prototype":{}}]}}%%\nflowchart LR\n  A --> B', /forbidden property/i],
+    ['directive only with empty body', '%%{init: {"theme":"base"}}%%\n', /empty/i],
+    ['excessive nesting depth', '%%{init: {"a":{"b":{"c":{"d":{"e":1}}}}}}%%\nflowchart LR\n  A --> B', /nesting depth/i],
+  ];
+  for (const [label, input, pattern] of cases) {
+    const result = parseDiagramSource(input);
+    assert.ok(result.error, `Expected error for ${label}`);
+    assert.match(result.error, pattern, label);
+    assert.equal(diagramSourceError(input), result.error, label);
+  }
+  assert.equal(({}).polluted, undefined, 'Object.prototype must never be polluted');
 });

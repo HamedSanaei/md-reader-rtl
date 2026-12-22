@@ -1,0 +1,59 @@
+{
+  "appId": "io.github.hamedsanaei.mdreaderrtl",
+  "productName": "Md Reader RTL",
+  "copyright": "Copyright (c) 2026 High Tech Business Solutions LLC and Md Reader RTL contributors",
+  "asar": true,
+  "directories": {
+    "output": "release",
+    "buildResources": "build"
+  },
+  "files": [
+    "dist/**/*",
+    "preload.js",
+    "assets/**/*",
+    "LICENSE",
+    "NOTICE.md",
+    "!node_modules/**/*",
+    "!test/**/*",
+    "!scripts/**/*",
+    "!release/**/*"
+  ],
+  "fileAssociations": [
+    {
+      "ext": "md",
+      "name": "Markdown Document",
+      "description": "Markdown Document",
+      "role": "Viewer",
+      "icon": "build/icon.ico"
+    },
+    {
+      "ext": "markdown",
+      "name": "Markdown Document",
+      "description": "Markdown Document",
+      "role": "Viewer",
+      "icon": "build/icon.ico"
+    }
+  ],
+  "win": {
+    "icon": "build/icon.ico",
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      }
+    ],
+    "verifyUpdateCodeSignature": false
+  },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "allowElevation": false,
+    "allowToChangeInstallationDirectory": true,
+    "createStartMenuShortcut": true,
+    "createDesktopShortcut": true,
+    "shortcutName": "Md Reader RTL",
+    "uninstallDisplayName": "Md Reader RTL",
+    "artifactName": "MdReaderRTL-${version}-win-x64-setup.exe",
+    "deleteAppDataOnUninstall": false
+  }
+}

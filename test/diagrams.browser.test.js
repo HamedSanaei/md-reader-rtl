@@ -59,7 +59,8 @@ test('SVG image envelope rejects malformed data and diagram configuration', () =
   assert.equal(isDiagramImage(SVG_MEDIA + Buffer.from('<svg></svg>').toString('base64')), true);
   assert.equal(diagramSourceError('flowchart LR\n  A --> B'), null);
   assert.match(diagramSourceError('---\nconfig:\n  securityLevel: loose\n---\nflowchart LR\n  A --> B'), /disabled/);
-  assert.match(diagramSourceError('%%{init: {}}%%\nflowchart LR\n  A --> B'), /disabled/);
+  assert.equal(diagramSourceError('%%{init: {}}%%\nflowchart LR\n  A --> B'), null);
+  assert.match(diagramSourceError('%%{init: {"__proto__":{"x":1}}}%%\nflowchart LR\n  A --> B'), /forbidden/);
 });
 
 test('renders diagrams as standalone offline SVG and refreshes live content', { timeout: 90_000 }, async (t) => {
@@ -137,6 +138,176 @@ test('renders diagrams as standalone offline SVG and refreshes live content', { 
   const download = await downloadEvent;
   assert.equal(download.suggestedFilename(), 'diagram-1.svg');
   assert.match(await fs.readFile(await download.path(), 'utf8'), /Updated/);
+  assert.deepEqual(pageErrors, []);
+  assert.deepEqual(unexpectedRequests, []);
+});
+
+test('supports safe Mermaid init directives, warns on ignored options, isolates config, and rejects malformed directives', { timeout: 90_000 }, async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.BROWSER_EXECUTABLE || undefined,
+    args: ['--no-sandbox'],
+  });
+  t.after(() => browser.close());
+
+  const issue22Markdown = [
+    '## Exact issue #22 diagram',
+    '```mermaid',
+    '%%{init: {"theme":"base","flowchart":{"curve":"linear","nodeSpacing":44,"rankSpacing":48}}}%%',
+    'flowchart TD',
+    '    A[Application] --> B[Database]',
+    '',
+    '    classDef app fill:#dbeafe,stroke:#2563eb,color:#172554',
+    '    classDef db fill:#dcfce7,stroke:#16a34a,color:#14532d',
+    '',
+    '    class A app',
+    '    class B db',
+    '```',
+    '',
+    '## Consecutive diagram without directive (isolation check)',
+    '```mermaid',
+    'flowchart TD',
+    '    A[Application] --> B[Database]',
+    '```',
+    '',
+    '## Mixed safe and unsafe directive with Persian RTL labels',
+    '```mermaid',
+    '%%{init: {"theme":"forest","securityLevel":"loose","themeCSS":"body{background:url(https://example.invalid/x)}","htmlLabels":true,"flowchart":{"curve":"step","nodeSpacing":40,"htmlLabels":true}}}%%',
+    'flowchart LR',
+    '    A["سرویس اصلی"] -->|درخواست| B["پایگاه داده"]',
+    '```',
+    '',
+    '## Malformed directive (fail closed)',
+    '```mermaid',
+    '%%{init: {theme: base}}%%',
+    'flowchart TD',
+    '    X[ShouldNotRender] --> Y[SafeFallback]',
+    '```',
+    '',
+    '## Prototype pollution attempt (fail closed)',
+    '```mermaid',
+    '%%{init: {"__proto__":{"securityLevel":"loose"},"theme":"base"}}%%',
+    'flowchart TD',
+    '    P[Pollute] --> Q[Blocked]',
+    '```',
+  ].join('\n');
+
+  const html = render(issue22Markdown).html;
+  const origin = await fixtureServer(t, '<!doctype html><meta charset="utf-8">'
+    + '<style>@font-face{font-family:Vazirmatn;src:url(/font.woff2)} main{font-family:Vazirmatn, Arial,sans-serif} img{max-width:100%}</style>'
+    + '<main dir="rtl">' + html + '</main><script type="module" nonce="test-script" src="/diagrams.js"></script>');
+  const page = await browser.newPage();
+  const unexpectedRequests = [];
+  const pageErrors = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  await page.route('**/*', (route) => {
+    if (route.request().url().startsWith(origin + '/')) return route.continue();
+    unexpectedRequests.push(route.request().url());
+    return route.abort();
+  });
+
+  await page.goto(origin);
+  await page.waitForFunction(() => window.MdReaderDiagrams);
+  await page.evaluate(() => window.MdReaderDiagrams.refresh(document.querySelector('main'), { appearance: 'dark' }));
+
+  const figures = page.locator('figure.diagram');
+  assert.equal(await figures.count(), 5);
+  for (let i = 0; i < 5; i++) {
+    await figures.nth(i).scrollIntoViewIfNeeded();
+  }
+
+  // Diagram 0 (exact issue #22): renders cleanly with no warning, preserves classDef fills and base theme.
+  await figures.nth(0).locator('.diagram-image').waitFor({ timeout: 30_000 });
+  assert.equal(await figures.nth(0).locator('.diagram-warning').count(), 0);
+  const svg0 = decodeImage(await figures.nth(0).locator('.diagram-image').getAttribute('src'));
+  assert.match(svg0, /Application/);
+  assert.match(svg0, /Database/);
+  assert.match(svg0, /rgb\(219, 234, 254\)/);
+  assert.match(svg0, /rgb\(220, 252, 231\)/);
+  assert.doesNotMatch(svg0, /<(?:script|foreignObject)\b/i);
+
+  // Diagram 1 (no directive after issue #22): must receive dark appearance theme, NOT leak Diagram 0's base theme/spacing.
+  await figures.nth(1).locator('.diagram-image').waitFor({ timeout: 30_000 });
+  const svg1Dark = decodeImage(await figures.nth(1).locator('.diagram-image').getAttribute('src'));
+  assert.notEqual(svg1Dark, svg0);
+  assert.doesNotMatch(svg1Dark, /rgb\(219, 234, 254\)/);
+
+  // Diagram 2 (mixed safe + unsafe + Persian labels): renders with embedded Vazirmatn and shows accessible warning.
+  await figures.nth(2).locator('.diagram-image').waitFor({ timeout: 30_000 });
+  const warning2 = figures.nth(2).locator('.diagram-warning');
+  await warning2.waitFor();
+  assert.equal(await warning2.getAttribute('role'), 'note');
+  const warningText = await warning2.innerText();
+  assert.match(warningText, /Ignored unsupported Mermaid configuration/);
+  assert.match(warningText, /securityLevel/);
+  assert.match(warningText, /themeCSS/);
+  const svg2 = decodeImage(await figures.nth(2).locator('.diagram-image').getAttribute('src'));
+  const svg2Texts = await page.evaluate((svg) => {
+    const dom = new DOMParser().parseFromString(svg, 'image/svg+xml');
+    return Array.from(dom.querySelectorAll('text'), (node) => node.textContent);
+  }, svg2);
+  assert.ok(svg2Texts.some((text) => text.includes('سرویس اصلی')), 'expected Persian node label in SVG');
+  assert.ok(svg2Texts.some((text) => text.includes('پایگاه داده')), 'expected Persian target label in SVG');
+  assert.match(svg2, /data:font\/woff2;base64/);
+  assert.doesNotMatch(svg2, /example\.invalid|<(?:script|foreignObject|image)\b|\son\w+=/i);
+
+  // Diagram 3 (malformed JSON) and Diagram 4 (prototype pollution): fail closed with escaped source visible.
+  await figures.nth(3).locator('.diagram-feedback').waitFor();
+  assert.equal(await figures.nth(3).locator('.diagram-image').count(), 0);
+  assert.match(await figures.nth(3).locator('.diagram-feedback').innerText(), /valid JSON/i);
+  assert.match(await figures.nth(3).locator('.diagram-source').innerText(), /ShouldNotRender/);
+
+  await figures.nth(4).locator('.diagram-feedback').waitFor();
+  assert.equal(await figures.nth(4).locator('.diagram-image').count(), 0);
+  assert.match(await figures.nth(4).locator('.diagram-feedback').innerText(), /forbidden property/i);
+  assert.equal(await page.evaluate(() => ({}).securityLevel), undefined);
+
+  // Theme switch (dark -> light) updates the non-directive diagram while keeping directive config isolated.
+  await page.evaluate(() => window.MdReaderDiagrams.refresh(document.querySelector('main'), { appearance: 'light' }));
+  await figures.nth(1).locator('.diagram-image').waitFor({ timeout: 30_000 });
+  const svg1Light = decodeImage(await figures.nth(1).locator('.diagram-image').getAttribute('src'));
+  assert.notEqual(svg1Light, svg1Dark, 'switching light/dark must re-render default-themed diagram');
+
+  // Verify Diagram 1 rendered after Diagram 0 matches a clean standalone default render (zero leakage).
+  const standaloneHtml = render('```mermaid\nflowchart TD\n    A[Application] --> B[Database]\n```').html;
+  const standaloneSvg = await page.evaluate(async (markup) => {
+    const temp = document.createElement('div');
+    temp.style.fontFamily = getComputedStyle(document.querySelector('main')).fontFamily;
+    temp.innerHTML = markup;
+    document.body.appendChild(temp);
+    window.MdReaderDiagrams.refresh(temp, { appearance: 'light' });
+    const exported = await window.MdReaderDiagrams.exportAll(temp);
+    temp.remove();
+    return exported[0]?.payload || '';
+  }, standaloneHtml);
+  const normalizeIds = (svg) => svg.replace(/mdreader-svg-\d+/g, 'mdreader-svg-X');
+  assert.equal(normalizeIds(svg1Light), normalizeIds(decodeImage(standaloneSvg)), 'directive settings must not leak to subsequent diagrams');
+
+  // Verify validated directive theme and curve settings actually take effect in rendered SVG.
+  const themedCurveHtml = render('```mermaid\n%%{init: {"theme":"forest","flowchart":{"curve":"basis","nodeSpacing":44,"rankSpacing":48}}}%%\nflowchart TD\n    A[Application] --> B[Service]\n    A --> C[Cache]\n    B --> D[Database]\n    C --> D\n```').html;
+  const themedCurveSvg = await page.evaluate(async (markup) => {
+    const temp = document.createElement('div');
+    temp.style.fontFamily = getComputedStyle(document.querySelector('main')).fontFamily;
+    temp.innerHTML = markup;
+    document.body.appendChild(temp);
+    window.MdReaderDiagrams.refresh(temp, { appearance: 'light' });
+    const exported = await window.MdReaderDiagrams.exportAll(temp);
+    temp.remove();
+    return exported[0]?.payload || '';
+  }, themedCurveHtml);
+  const forestSvg = decodeImage(themedCurveSvg);
+  // Mermaid's forest theme uses distinct green fills (e.g. rgb(205, 228, 152) = #cde498) vs default/base.
+  assert.match(forestSvg, /rgb\(205, 228, 152\)/, 'validated theme directive must take effect in rendered SVG');
+
+  // SVG download works for directive-configured diagram.
+  const downloadEvent = page.waitForEvent('download');
+  await figures.nth(0).locator('.diagram-export').click();
+  const download = await downloadEvent;
+  assert.equal(download.suggestedFilename(), 'diagram-1.svg');
+  assert.match(await fs.readFile(await download.path(), 'utf8'), /Application/);
+
+  // exportAll (for print) exports the 3 valid diagrams (indexes 0, 1, 2) and skips the 2 failed diagrams.
+  const printExports = await page.evaluate(() => window.MdReaderDiagrams.exportAll(document.querySelector('main')));
+  assert.deepEqual(printExports.map((r) => r.index), [0, 1, 2]);
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(unexpectedRequests, []);
 });

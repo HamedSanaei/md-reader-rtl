@@ -1,0 +1,174 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { validMessage } = require('../../src/policy');
+const { contained } = require('../../src/resources');
+
+const APP_SCHEME = 'mdreader';
+const APP_ORIGIN = `${APP_SCHEME}://app`;
+const APP_INDEX_URL = `${APP_ORIGIN}/index.html`;
+const MARKDOWN_FILE = /\.(?:md|markdown)$/i;
+const MAX_PATH_LENGTH = 4096;
+
+const STATIC_ASSETS = new Map([
+  ['/media/viewer.css', 'text/css; charset=utf-8'],
+  ['/media/viewer.js', 'text/javascript; charset=utf-8'],
+  ['/media/navigation.js', 'text/javascript; charset=utf-8'],
+  ['/media/fonts/Vazirmatn-Variable.woff2', 'font/woff2'],
+  ['/dist/diagrams.js', 'text/javascript; charset=utf-8'],
+  ['/dist/katex/katex.min.css', 'text/css; charset=utf-8'],
+]);
+
+const RASTER_MIMES = new Map([
+  ['.png', 'image/png'],
+  ['.jpg', 'image/jpeg'],
+  ['.jpeg', 'image/jpeg'],
+  ['.webp', 'image/webp'],
+  ['.gif', 'image/gif'],
+  ['.avif', 'image/avif'],
+  ['.bmp', 'image/bmp'],
+  ['.ico', 'image/x-icon'],
+]);
+
+function isUncPath(filePath) {
+  return /^\\\\|^\/\/|^\\\\\?\\UNC\\/i.test(filePath);
+}
+
+function validateLocalMarkdownFile(candidatePath) {
+  if (typeof candidatePath !== 'string') return null;
+  const trimmed = candidatePath.trim();
+  if (!trimmed || trimmed.length > MAX_PATH_LENGTH || /[\u0000-\u001f]/.test(trimmed)) return null;
+  if (isUncPath(trimmed)) return null;
+  try {
+    const resolved = path.resolve(trimmed);
+    if (isUncPath(resolved)) return null;
+    const canonical = fs.realpathSync(resolved);
+    if (isUncPath(canonical)) return null;
+    if (!MARKDOWN_FILE.test(canonical)) return null;
+    if (!fs.statSync(canonical).isFile()) return null;
+    return canonical;
+  } catch {
+    return null;
+  }
+}
+
+function extractCliMarkdownPath(argv, isPackaged) {
+  if (!Array.isArray(argv)) return null;
+  const start = isPackaged ? 1 : 2;
+  for (let i = start; i < argv.length; i++) {
+    const arg = argv[i];
+    if (typeof arg !== 'string' || !arg || arg.startsWith('-')) continue;
+    const valid = validateLocalMarkdownFile(arg);
+    if (valid) return valid;
+  }
+  return null;
+}
+
+function isTrustedSender(event) {
+  const frame = event?.senderFrame;
+  if (!frame || !event.sender || frame !== event.sender.mainFrame) return false;
+  return frame.url === APP_INDEX_URL;
+}
+
+function validDesktopMessage(message) {
+  if (!message || typeof message !== 'object' || Array.isArray(message)) return false;
+  if (message.type === 'openFile') return true;
+  if (message.type === 'savePdf') {
+    return Number.isSafeInteger(message.revision) && Array.isArray(message.diagrams) && message.diagrams.length <= 500;
+  }
+  return validMessage(message);
+}
+
+function resolveStaticAppAsset(pathname, assetsRoot) {
+  if (typeof pathname !== 'string' || !pathname.startsWith('/') || pathname.includes('\0') || pathname.includes('\\')) {
+    return null;
+  }
+  let mime = STATIC_ASSETS.get(pathname);
+  if (!mime && /^\/dist\/chunks\/[A-Za-z0-9._-]+\.js$/.test(pathname)) {
+    mime = 'text/javascript; charset=utf-8';
+  } else if (!mime && /^\/dist\/katex\/fonts\/[A-Za-z0-9._-]+\.woff2$/.test(pathname)) {
+    mime = 'font/woff2';
+  }
+  if (!mime) return null;
+  try {
+    const realRoot = fs.realpathSync(assetsRoot);
+    const resolved = path.resolve(realRoot, pathname.slice(1));
+    if (!contained(realRoot, resolved)) return null;
+    const canonical = fs.realpathSync(resolved);
+    if (!contained(realRoot, canonical) || !fs.statSync(canonical).isFile()) return null;
+    return { filePath: canonical, mime };
+  } catch {
+    return null;
+  }
+}
+
+function mimeForRaster(filePath) {
+  return RASTER_MIMES.get(path.extname(String(filePath || '')).toLowerCase()) || null;
+}
+
+function isAllowedNetworkRequest(url) {
+  return typeof url === 'string' && (/^mdreader:\/\//i.test(url) || /^data:/i.test(url));
+}
+
+function desktopCsp(nonce) {
+  return [
+    "default-src 'none'",
+    `img-src ${APP_SCHEME}://doc data:`,
+    `font-src ${APP_SCHEME}://app data:`,
+    `style-src ${APP_SCHEME}://app 'unsafe-inline'`,
+    `script-src 'nonce-${nonce}' 'strict-dynamic'`,
+    "connect-src 'none'",
+    "frame-src 'none'",
+    "child-src 'none'",
+    "worker-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "object-src 'none'",
+  ].join('; ');
+}
+
+function desktopPrintCsp(nonce) {
+  return [
+    "default-src 'none'",
+    `img-src ${APP_SCHEME}://doc data:`,
+    `font-src ${APP_SCHEME}://app data:`,
+    `style-src ${APP_SCHEME}://app 'unsafe-inline'`,
+    `script-src 'nonce-${nonce}'`,
+    "connect-src 'none'",
+    "frame-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "object-src 'none'",
+  ].join('; ');
+}
+
+function storeVersionFromSemver(version) {
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(String(version || ''));
+  if (!match) throw new Error(`Invalid semantic version for Store mapping: ${version}`);
+  const major = Number(match[1]) + 1;
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  if (major > 65535 || minor > 65535 || patch > 65535) {
+    throw new Error(`Version component out of MSIX range: ${version}`);
+  }
+  return `${major}.${minor}.${patch}.0`;
+}
+
+module.exports = {
+  APP_INDEX_URL,
+  APP_ORIGIN,
+  APP_SCHEME,
+  MARKDOWN_FILE,
+  desktopCsp,
+  desktopPrintCsp,
+  extractCliMarkdownPath,
+  isAllowedNetworkRequest,
+  isTrustedSender,
+  isUncPath,
+  mimeForRaster,
+  resolveStaticAppAsset,
+  storeVersionFromSemver,
+  validDesktopMessage,
+  validateLocalMarkdownFile,
+};

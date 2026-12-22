@@ -5,3 +5,9 @@ release/
 .vscode-test/
 test-results/
 playwright-report/
+desktop/node_modules/
+desktop/dist/
+desktop/assets/
+desktop/release/
+desktop/LICENSE
+desktop/NOTICE.md
