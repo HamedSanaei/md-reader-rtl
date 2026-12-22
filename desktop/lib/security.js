@@ -10,6 +10,7 @@ const APP_ORIGIN = `${APP_SCHEME}://app`;
 const APP_INDEX_URL = `${APP_ORIGIN}/index.html`;
 const MARKDOWN_FILE = /\.(?:md|markdown)$/i;
 const MAX_PATH_LENGTH = 4096;
+const MAX_RASTER_BYTES = 25 * 1024 * 1024;
 
 const STATIC_ASSETS = new Map([
   ['/media/viewer.css', 'text/css; charset=utf-8'],
@@ -107,6 +108,24 @@ function mimeForRaster(filePath) {
   return RASTER_MIMES.get(path.extname(String(filePath || '')).toLowerCase()) || null;
 }
 
+function revalidateLocalRaster(entry) {
+  if (!entry || typeof entry.href !== 'string' || typeof entry.resolve !== 'function' ||
+      typeof entry.expectedCanonical !== 'string') {
+    return null;
+  }
+  const canonical = entry.resolve(entry.href, true);
+  if (!canonical || canonical !== entry.expectedCanonical || isUncPath(canonical)) return null;
+  const mime = mimeForRaster(canonical);
+  if (!mime) return null;
+  try {
+    const stat = fs.statSync(canonical);
+    if (!stat.isFile() || stat.size > MAX_RASTER_BYTES) return null;
+    return { filePath: canonical, mime, size: stat.size };
+  } catch {
+    return null;
+  }
+}
+
 function isAllowedNetworkRequest(url) {
   return typeof url === 'string' && (/^mdreader:\/\//i.test(url) || /^data:/i.test(url));
 }
@@ -131,7 +150,7 @@ function desktopCsp(nonce) {
 function desktopPrintCsp(nonce) {
   return [
     "default-src 'none'",
-    `img-src ${APP_SCHEME}://doc data:`,
+    `img-src ${APP_SCHEME}://print-doc data:`,
     `font-src ${APP_SCHEME}://app data:`,
     `style-src ${APP_SCHEME}://app 'unsafe-inline'`,
     `script-src 'nonce-${nonce}'`,
@@ -160,6 +179,7 @@ module.exports = {
   APP_ORIGIN,
   APP_SCHEME,
   MARKDOWN_FILE,
+  MAX_RASTER_BYTES,
   desktopCsp,
   desktopPrintCsp,
   extractCliMarkdownPath,
@@ -168,6 +188,7 @@ module.exports = {
   isUncPath,
   mimeForRaster,
   resolveStaticAppAsset,
+  revalidateLocalRaster,
   storeVersionFromSemver,
   validDesktopMessage,
   validateLocalMarkdownFile,

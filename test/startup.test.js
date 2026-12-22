@@ -113,7 +113,12 @@ test('source extension activation defers renderer and heavy dependencies until f
 test('packaged dist/extension.js keeps renderer in a separate lazy-loaded bundle', () => {
   const distExtension = path.join(root, 'dist', 'extension.js');
   const distRender = path.join(root, 'dist', 'render.js');
-  if (!fs.existsSync(distExtension) || !fs.existsSync(distRender)) return;
+  if (!fs.existsSync(distExtension) || !fs.existsSync(distRender)) {
+    if (process.env.MD_READER_REQUIRE_PACKAGED === '1') {
+      assert.fail('Expected built dist/extension.js and dist/render.js bundles when MD_READER_REQUIRE_PACKAGED=1');
+    }
+    return;
+  }
 
   assert.ok(fs.statSync(distExtension).size < 64 * 1024, 'dist/extension.js should stay lightweight');
   const startupOnly = runIsolationProbe(distExtension, false);

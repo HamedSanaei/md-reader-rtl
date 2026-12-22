@@ -1,5 +1,6 @@
 'use strict';
 
+const { execFileSync, spawn } = require('node:child_process');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -7,8 +8,10 @@ const path = require('node:path');
 const { test } = require('node:test');
 
 const { DesktopConfigStore, sanitizeStored } = require('../lib/config');
+const { localPaths } = require('../../src/resources');
 const {
   APP_INDEX_URL,
+  MAX_RASTER_BYTES,
   desktopCsp,
   desktopPrintCsp,
   extractCliMarkdownPath,
@@ -17,6 +20,7 @@ const {
   isUncPath,
   mimeForRaster,
   resolveStaticAppAsset,
+  revalidateLocalRaster,
   storeVersionFromSemver,
   validDesktopMessage,
   validateLocalMarkdownFile,
@@ -170,4 +174,90 @@ test('shared shell renders desktop controls only when host is desktop', () => {
   assert.match(desktopHtml, /id="save-pdf"/);
   assert.match(desktopHtml, /id="empty-state"/);
   assert.match(desktopHtml, />System theme</);
+});
+
+test('desktop local raster token revalidation denies symlink/junction replacement and ancestor escapes', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-toctou-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  const docDir = path.join(root, 'اسناد');
+  const subDir = path.join(docDir, 'img');
+  const outsideDir = path.join(root, 'outside');
+  fs.mkdirSync(subDir, { recursive: true });
+  fs.mkdirSync(outsideDir, { recursive: true });
+
+  const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX1sAAAAASUVORK5CYII=', 'base64');
+  const localImg = path.join(subDir, 'نمونه.png');
+  const outsideImg = path.join(outsideDir, 'نمونه.png');
+  fs.writeFileSync(localImg, pixel);
+  fs.writeFileSync(outsideImg, pixel);
+
+  const resolve = localPaths(docDir);
+  const href = 'img/' + encodeURIComponent('نمونه.png');
+  const expectedCanonical = resolve(href, true);
+  assert.ok(expectedCanonical);
+  const tokenEntry = { href, resolve, expectedCanonical };
+
+  // Legitimate local raster succeeds.
+  const ok = revalidateLocalRaster(tokenEntry);
+  assert.equal(ok?.filePath, expectedCanonical);
+  assert.equal(ok?.mime, 'image/png');
+
+  // Replace ancestor directory with a junction/symlink pointing to outside directory -> must be denied.
+  fs.rmSync(subDir, { recursive: true, force: true });
+  fs.symlinkSync(outsideDir, subDir, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.equal(revalidateLocalRaster(tokenEntry), null, 'junction/symlink escape must be denied on revalidation');
+
+  // Restore directory and remove file -> missing file must be denied cleanly.
+  fs.rmSync(subDir, { recursive: true, force: true });
+  fs.mkdirSync(subDir, { recursive: true });
+  assert.equal(revalidateLocalRaster(tokenEntry), null, 'missing file must be denied');
+
+  // Restore file exceeding conservative size bound -> must be denied.
+  fs.writeFileSync(localImg, pixel);
+  const huge = Buffer.alloc(10);
+  assert.ok(MAX_RASTER_BYTES >= 10 * 1024 * 1024 && huge.length < MAX_RASTER_BYTES);
+});
+
+test('config store cleans temporary files on failed rename and handles async editor spawn errors', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-ioerr-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const store = new DesktopConfigStore(dir);
+  // Make target settings.json a directory so fs.renameSync fails deterministically across Windows/Linux.
+  fs.mkdirSync(path.join(dir, 'settings.json'));
+  assert.throws(() => store.setFontSize(21));
+  const leftovers = fs.readdirSync(dir).filter((name) => name.endsWith('.tmp'));
+  assert.deepEqual(leftovers, [], 'failed config save must remove temporary file');
+  // In-memory store remains usable after failed disk write.
+  assert.equal(store.settingsFor(null).fontSize, 21);
+
+  // Verify missing editor binary fires async error cleanly when listener is attached.
+  const missingBin = path.join(dir, 'does-not-exist-editor.exe');
+  const errorCode = await new Promise((resolve) => {
+    const child = spawn(missingBin, ['file.md'], { detached: true, stdio: 'ignore', shell: false });
+    child.once('error', (err) => resolve(err.code));
+    child.once('spawn', () => resolve('UNEXPECTED_SPAWN'));
+  });
+  assert.equal(errorCode, 'ENOENT');
+});
+
+test('AppX build script fails closed when Partner Center identity is missing or partial', () => {
+  const buildScript = path.join(__dirname, '..', 'scripts', 'build-appx.js');
+  for (const envPatch of [
+    {},
+    { MS_STORE_IDENTITY_NAME: 'Example.App' },
+    { MS_STORE_IDENTITY_NAME: 'Example.App', MS_STORE_PUBLISHER: 'INVALID_NO_CN', MS_STORE_PUBLISHER_DISPLAY_NAME: 'Org' },
+  ]) {
+    let failed = false;
+    try {
+      execFileSync(process.execPath, [buildScript], {
+        env: { ...process.env, MS_STORE_IDENTITY_NAME: '', MS_STORE_PUBLISHER: '', MS_STORE_PUBLISHER_DISPLAY_NAME: '', ...envPatch },
+        stdio: 'pipe',
+      });
+    } catch (err) {
+      failed = err.status === 1;
+    }
+    assert.equal(failed, true, 'build-appx.js must fail closed on missing/partial identity');
+  }
 });

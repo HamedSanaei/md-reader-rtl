@@ -103,19 +103,31 @@ jobs:
           MS_STORE_APPLICATION_ID: ${{ vars.MS_STORE_APPLICATION_ID }}
         shell: pwsh
         run: |
+          $version = node -p 'require("./package.json").version'
           if ($env:MS_STORE_IDENTITY_NAME -and $env:MS_STORE_PUBLISHER -and $env:MS_STORE_PUBLISHER_DISPLAY_NAME) {
             npm run build:appx --prefix desktop
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $version = node -p 'require("./package.json").version'
             $appx = "desktop/release/MdReaderRTL-$version-win-x64.appx"
             node desktop/scripts/check-appx.js $appx
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             node scripts/desktop-release-assets.js prepare-appx $appx release/store-artifact
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             node scripts/desktop-release-assets.js verify-appx release/store-artifact
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             "built=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            @(
+              "### Microsoft Store AppX status",
+              "- **Package built:** Yes (`MdReaderRTL-$version-win-x64.appx`, uploaded as workflow artifact `md-reader-rtl-microsoft-store-appx`, excluded from public GitHub Release).",
+              "- **Submitted / Certification / Public availability:** Not yet submitted by this workflow; validate with WACK and submit via Partner Center."
+            ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           } else {
             Write-Host "Skipping Microsoft Store AppX build: configure MS_STORE_IDENTITY_NAME, MS_STORE_PUBLISHER, and MS_STORE_PUBLISHER_DISPLAY_NAME from Partner Center."
             "built=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            @(
+              "### Microsoft Store AppX status",
+              "- **Package built:** No (skipped because Partner Center identity variables are not configured).",
+              "- **Submitted / Certification / Public availability:** Blocked until real Partner Center identity is configured and submitted."
+            ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           }
       - if: steps.build-appx.outputs.built == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

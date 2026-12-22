@@ -14,6 +14,7 @@ const identityName = process.env.MS_STORE_IDENTITY_NAME;
 const publisher = process.env.MS_STORE_PUBLISHER;
 const publisherDisplayName = process.env.MS_STORE_PUBLISHER_DISPLAY_NAME;
 const applicationId = process.env.MS_STORE_APPLICATION_ID || 'MdReaderRTL';
+const outputDir = process.env.MS_STORE_APPX_OUT_DIR || null;
 
 const missing = [];
 if (!identityName) missing.push('MS_STORE_IDENTITY_NAME');
@@ -58,6 +59,27 @@ try {
   fs.writeFileSync(tempManifest, versionedManifest, 'utf8');
   const appxConfig = {
     ...baseConfig,
+    directories: {
+      ...baseConfig.directories,
+      output: outputDir || baseConfig.directories.output,
+    },
+    // Store AppX keeps standard MSIX/AppX FileTypeAssociation manifest declarations (managed safely by Windows Store).
+    fileAssociations: [
+      {
+        ext: 'md',
+        name: 'MdReaderRTLMarkdown',
+        description: 'Md Reader RTL Markdown Document',
+        role: 'Viewer',
+        icon: 'build/icon.ico',
+      },
+      {
+        ext: 'markdown',
+        name: 'MdReaderRTLMarkdown',
+        description: 'Md Reader RTL Markdown Document',
+        role: 'Viewer',
+        icon: 'build/icon.ico',
+      },
+    ],
     win: {
       ...baseConfig.win,
       target: [{ target: 'appx', arch: ['x64'] }],
@@ -81,19 +103,11 @@ try {
   };
 
   fs.writeFileSync(tempConfig, JSON.stringify(appxConfig, null, 2));
-  const builderBin = path.join(desktopRoot, 'node_modules', '.bin', process.platform === 'win32' ? 'electron-builder.cmd' : 'electron-builder');
-  if (process.platform === 'win32') {
-    execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${builderBin}" --config "${tempConfig}" --win appx --x64`], {
-      cwd: desktopRoot,
-      stdio: 'inherit',
-      windowsVerbatimArguments: true,
-    });
-  } else {
-    execFileSync(builderBin, ['--config', tempConfig, '--win', 'appx', '--x64'], {
-      cwd: desktopRoot,
-      stdio: 'inherit',
-    });
-  }
+  const builderCli = path.join(desktopRoot, 'node_modules', 'electron-builder', 'cli.js');
+  execFileSync(process.execPath, [builderCli, '--config', tempConfig, '--win', 'appx', '--x64'], {
+    cwd: desktopRoot,
+    stdio: 'inherit',
+  });
   console.log(`Built Store AppX for product ${manifest.version} (Store package version ${storeVersion}).`);
 } finally {
   fs.rmSync(tempDir, { recursive: true, force: true });

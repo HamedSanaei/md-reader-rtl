@@ -29,6 +29,10 @@ jobs:
       - run: npm test
       - run: npm run package
       - run: npm run test:vsix
+      - name: Verify built lazy renderer bundle
+        env:
+          MD_READER_REQUIRE_PACKAGED: '1'
+        run: node --test test/startup.test.js
       - if: runner.os == 'Linux'
         run: npx playwright install --with-deps chromium
       - if: runner.os != 'Linux'
@@ -60,6 +64,7 @@ jobs:
             desktop/package-lock.json
       - run: npm ci
       - run: npm ci --prefix desktop
+      - run: npm audit --prefix desktop --audit-level=high
       - name: Verify desktop manifest version matches root
         shell: pwsh
         run: |

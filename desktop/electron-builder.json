@@ -18,22 +18,6 @@
     "!scripts/**/*",
     "!release/**/*"
   ],
-  "fileAssociations": [
-    {
-      "ext": "md",
-      "name": "Markdown Document",
-      "description": "Markdown Document",
-      "role": "Viewer",
-      "icon": "build/icon.ico"
-    },
-    {
-      "ext": "markdown",
-      "name": "Markdown Document",
-      "description": "Markdown Document",
-      "role": "Viewer",
-      "icon": "build/icon.ico"
-    }
-  ],
   "win": {
     "icon": "build/icon.ico",
     "target": [
@@ -41,8 +25,7 @@
         "target": "nsis",
         "arch": ["x64"]
       }
-    ],
-    "verifyUpdateCodeSignature": false
+    ]
   },
   "nsis": {
     "oneClick": false,
@@ -54,6 +37,7 @@
     "shortcutName": "Md Reader RTL",
     "uninstallDisplayName": "Md Reader RTL",
     "artifactName": "MdReaderRTL-${version}-win-x64-setup.exe",
-    "deleteAppDataOnUninstall": false
+    "deleteAppDataOnUninstall": false,
+    "include": "build/installer.nsh"
   }
 }

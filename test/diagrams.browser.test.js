@@ -311,3 +311,69 @@ test('supports safe Mermaid init directives, warns on ignored options, isolates 
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(unexpectedRequests, []);
 });
+
+test('Mermaid cache reuses rendered SVG without sharing warnings across different original directives', { timeout: 90_000 }, async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.BROWSER_EXECUTABLE || undefined,
+    args: ['--no-sandbox'],
+  });
+  t.after(() => browser.close());
+
+  const body = 'flowchart LR\n    A[CacheCheck] --> B[Target]';
+  const clean = '```mermaid\n%%{init: {"theme":"base"}}%%\n' + body + '\n```';
+  const ignoredSec = '```mermaid\n%%{init: {"theme":"base","securityLevel":"loose"}}%%\n' + body + '\n```';
+  const ignoredCss = '```mermaid\n%%{init: {"theme":"base","themeCSS":"body{display:none}"}}%%\n' + body + '\n```';
+
+  // Order 1: clean first, then two different ignored property sets, then clean again.
+  const htmlOrder1 = render([clean, ignoredSec, ignoredCss, clean].join('\n\n')).html;
+  const origin = await fixtureServer(t, '<!doctype html><meta charset="utf-8">'
+    + '<style>@font-face{font-family:Vazirmatn;src:url(/font.woff2)} main{font-family:Vazirmatn, Arial,sans-serif}</style>'
+    + '<main dir="ltr">' + htmlOrder1 + '</main><script type="module" nonce="test-script" src="/diagrams.js"></script>');
+  const page = await browser.newPage();
+  const pageErrors = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+
+  await page.goto(origin);
+  await page.waitForFunction(() => window.MdReaderDiagrams);
+  await page.evaluate(() => window.MdReaderDiagrams.refresh(document.querySelector('main'), { appearance: 'light' }));
+
+  const figs = page.locator('figure.diagram');
+  for (let i = 0; i < 4; i++) {
+    await figs.nth(i).scrollIntoViewIfNeeded();
+    await figs.nth(i).locator('.diagram-image').waitFor({ timeout: 30_000 });
+  }
+
+  const payloads1 = [];
+  for (let i = 0; i < 4; i++) payloads1.push(await figs.nth(i).locator('.diagram-image').getAttribute('src'));
+  // Exact same cached SVG payload reused across all four identical effective configs.
+  assert.equal(payloads1[1], payloads1[0]);
+  assert.equal(payloads1[2], payloads1[0]);
+  assert.equal(payloads1[3], payloads1[0]);
+
+  assert.equal(await figs.nth(0).locator('.diagram-warning').count(), 0);
+  assert.match(await figs.nth(1).locator('.diagram-warning').innerText(), /securityLevel/);
+  assert.doesNotMatch(await figs.nth(1).locator('.diagram-warning').innerText(), /themeCSS/);
+  assert.match(await figs.nth(2).locator('.diagram-warning').innerText(), /themeCSS/);
+  assert.doesNotMatch(await figs.nth(2).locator('.diagram-warning').innerText(), /securityLevel/);
+  assert.equal(await figs.nth(3).locator('.diagram-warning').count(), 0);
+
+  // Order 2: document replacement with ignored-first followed by clean, and appearance switch light -> dark.
+  const htmlOrder2 = render([ignoredSec, clean, ignoredCss].join('\n\n')).html;
+  await page.locator('main').evaluate((el, markup) => {
+    el.innerHTML = markup;
+    window.MdReaderDiagrams.refresh(el, { appearance: 'dark' });
+  }, htmlOrder2);
+  for (let i = 0; i < 3; i++) {
+    await figs.nth(i).scrollIntoViewIfNeeded();
+    await figs.nth(i).locator('.diagram-image').waitFor({ timeout: 30_000 });
+  }
+  const srcA = await figs.nth(0).locator('.diagram-image').getAttribute('src');
+  const srcB = await figs.nth(1).locator('.diagram-image').getAttribute('src');
+  const srcC = await figs.nth(2).locator('.diagram-image').getAttribute('src');
+  assert.equal(srcB, srcA);
+  assert.equal(srcC, srcA);
+  assert.match(await figs.nth(0).locator('.diagram-warning').innerText(), /securityLevel/);
+  assert.equal(await figs.nth(1).locator('.diagram-warning').count(), 0, 'clean diagram must not inherit cached warning');
+  assert.match(await figs.nth(2).locator('.diagram-warning').innerText(), /themeCSS/);
+  assert.deepEqual(pageErrors, []);
+});

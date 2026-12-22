@@ -65,10 +65,15 @@ class DesktopConfigStore {
 
   save() {
     const dir = path.dirname(this.filePath);
-    fs.mkdirSync(dir, { recursive: true });
     const temp = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
-    fs.writeFileSync(temp, JSON.stringify(this.data, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
-    fs.renameSync(temp, this.filePath);
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(temp, JSON.stringify(this.data, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+      fs.renameSync(temp, this.filePath);
+    } catch (error) {
+      try { fs.rmSync(temp, { force: true }); } catch {}
+      throw error;
+    }
   }
 
   settingsFor(filePath) {

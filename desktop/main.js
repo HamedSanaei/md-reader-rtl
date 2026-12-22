@@ -34,13 +34,14 @@ const {
   extractCliMarkdownPath,
   isAllowedNetworkRequest,
   isTrustedSender,
-  mimeForRaster,
   resolveStaticAppAsset,
+  revalidateLocalRaster,
   validDesktopMessage,
   validateLocalMarkdownFile,
 } = require('./lib/security');
 
 const WATCH_DEBOUNCE_MS = 200;
+const PRINT_READY_TIMEOUT_MS = 10_000;
 const appRoot = app.isPackaged ? app.getAppPath() : path.resolve(__dirname, '..');
 const assetsRoot = path.join(appRoot, 'assets');
 const preloadPath = path.join(appRoot, 'preload.js');
@@ -81,6 +82,20 @@ function securityHeaders(extra = {}) {
   };
 }
 
+async function serveValidatedRaster(tokenEntry) {
+  const verified = revalidateLocalRaster(tokenEntry);
+  if (!verified) return new Response('Not found', { status: 404 });
+  try {
+    const data = await fs.promises.readFile(verified.filePath);
+    return new Response(data, {
+      status: 200,
+      headers: securityHeaders({ 'Content-Type': verified.mime }),
+    });
+  } catch {
+    return new Response('Not found', { status: 404 });
+  }
+}
+
 function registerProtocol() {
   protocol.handle(APP_SCHEME, async (request) => {
     let url;
@@ -114,39 +129,38 @@ function registerProtocol() {
       }
       const asset = resolveStaticAppAsset(url.pathname, assetsRoot);
       if (!asset) return new Response('Not found', { status: 404 });
-      const data = await fs.promises.readFile(asset.filePath);
-      return new Response(data, {
-        status: 200,
-        headers: securityHeaders({ 'Content-Type': asset.mime }),
-      });
-    }
-
-    if (url.hostname === 'doc') {
-      const match = /^\/(\d+)\/([a-f0-9]{24})$/.exec(url.pathname);
-      if (!match) return new Response('Not found', { status: 404 });
-      const state = windows.get(Number(match[1]));
-      const targetPath = state?.imageTokens.get(match[2]);
-      if (!targetPath) return new Response('Not found', { status: 404 });
-      const mime = mimeForRaster(targetPath);
-      if (!mime) return new Response('Unsupported media type', { status: 415 });
       try {
-        const data = await fs.promises.readFile(targetPath);
+        const data = await fs.promises.readFile(asset.filePath);
         return new Response(data, {
           status: 200,
-          headers: securityHeaders({ 'Content-Type': mime }),
+          headers: securityHeaders({ 'Content-Type': asset.mime }),
         });
       } catch {
         return new Response('Not found', { status: 404 });
       }
     }
 
+    if (url.hostname === 'doc') {
+      const match = /^\/(\d+)\/([a-f0-9]{24})$/.exec(url.pathname);
+      if (!match) return new Response('Not found', { status: 404 });
+      const state = windows.get(Number(match[1]));
+      return serveValidatedRaster(state?.imageTokens.get(match[2]));
+    }
+
+    if (url.hostname === 'print-doc') {
+      const match = /^\/([a-f0-9]{24})\/([a-f0-9]{24})$/.exec(url.pathname);
+      if (!match) return new Response('Not found', { status: 404 });
+      const snap = printSnapshots.get(match[1]);
+      return serveValidatedRaster(snap?.imageTokens.get(match[2]));
+    }
+
     if (url.hostname === 'print') {
       const match = /^\/([a-f0-9]{24})$/.exec(url.pathname);
       if (!match) return new Response('Not found', { status: 404 });
-      const html = printSnapshots.get(match[1]);
-      if (!html) return new Response('Not found', { status: 404 });
-      printSnapshots.delete(match[1]);
-      return new Response(html, {
+      const snap = printSnapshots.get(match[1]);
+      if (!snap || snap.served) return new Response('Not found', { status: 404 });
+      snap.served = true;
+      return new Response(snap.html, {
         status: 200,
         headers: securityHeaders({ 'Content-Type': 'text/html; charset=utf-8' }),
       });
@@ -178,8 +192,8 @@ function hardenSession() {
       filters: [{ name: 'SVG Image', extensions: ['svg'] }],
     });
     if (win) {
-      item.once('done', (_e, state) => {
-        if (state === 'completed' && !win.isDestroyed()) {
+      item.once('done', (_e, downloadState) => {
+        if (downloadState === 'completed' && !win.isDestroyed()) {
           win.webContents.send('md-reader:message', { type: 'status', value: 'Saved SVG diagram.' });
         }
       });
@@ -188,8 +202,16 @@ function hardenSession() {
 }
 
 function send(state, payload) {
-  if (!state.window.isDestroyed()) {
+  if (state && state.window && !state.window.isDestroyed()) {
     state.window.webContents.send('md-reader:message', payload);
+  }
+}
+
+function safeSavePreference(state, updateFn) {
+  try {
+    updateFn();
+  } catch {
+    send(state, { type: 'status', value: 'Applied setting for this session, but could not save preferences to disk.' });
   }
 }
 
@@ -247,7 +269,7 @@ function renderFile(state, filePath, options = {}) {
         const localFile = resolve(source, true);
         if (localFile) {
           const token = crypto.randomBytes(12).toString('hex');
-          imageTokens.set(token, localFile);
+          imageTokens.set(token, { href: source, resolve, expectedCanonical: localFile });
           resolvedImages.set(source, `${APP_SCHEME}://doc/${state.id}/${token}`);
         } else {
           resolvedImages.set(source, null);
@@ -264,7 +286,9 @@ function renderFile(state, filePath, options = {}) {
   state.revision += 1;
   state.lastRendered = rendered;
   state.lastSettings = settings;
-  state.window.setTitle(`${path.basename(canonical)} — Md Reader RTL`);
+  if (!state.window.isDestroyed()) {
+    state.window.setTitle(`${path.basename(canonical)} — Md Reader RTL`);
+  }
 
   if (!options.preserveAnchor) watchDocument(state, canonical);
 
@@ -294,19 +318,22 @@ function sendSettingsUpdate(state) {
 }
 
 async function openFileDialog(state) {
-  const result = await dialog.showOpenDialog(state.window, {
-    title: 'Open Markdown File',
-    properties: ['openFile'],
-    filters: [
-      { name: 'Markdown Files', extensions: ['md', 'markdown'] },
-    ],
-  });
-  if (result.canceled || !result.filePaths.length) return;
-  renderFile(state, result.filePaths[0]);
+  if (!state || state.window.isDestroyed()) return;
+  try {
+    const result = await dialog.showOpenDialog(state.window, {
+      title: 'Open Markdown File',
+      properties: ['openFile'],
+      filters: [{ name: 'Markdown Files', extensions: ['md', 'markdown'] }],
+    });
+    if (state.window.isDestroyed() || result.canceled || !result.filePaths.length) return;
+    renderFile(state, result.filePaths[0]);
+  } catch {
+    send(state, { type: 'status', value: 'Could not open file picker.' });
+  }
 }
 
 function openExternalEditor(state) {
-  if (!state.filePath) return;
+  if (!state || !state.filePath) return;
   const canonical = validateLocalMarkdownFile(state.filePath);
   if (!canonical) return;
   const notepad = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'notepad.exe');
@@ -317,72 +344,137 @@ function openExternalEditor(state) {
       shell: false,
       windowsHide: false,
     });
-    child.unref();
-    send(state, { type: 'status', value: 'Opened source in Notepad.' });
+    child.once('error', () => {
+      send(state, { type: 'status', value: 'Could not open Notepad for this file.' });
+    });
+    child.once('spawn', () => {
+      child.unref();
+      send(state, { type: 'status', value: 'Opened source in Notepad.' });
+    });
   } catch {
     send(state, { type: 'status', value: 'Could not open Notepad for this file.' });
   }
 }
 
+function waitForPrintReady(webContents, timeoutMs = PRINT_READY_TIMEOUT_MS) {
+  let timer;
+  const poll = webContents.executeJavaScript(
+    `new Promise((resolve, reject) => {
+      const deadline = Date.now() + ${Number(timeoutMs)};
+      const check = () => {
+        if (window.__mdReaderPrintReady) return resolve(true);
+        if (Date.now() >= deadline) return reject(new Error('Print readiness timed out'));
+        setTimeout(check, 25);
+      };
+      check();
+    })`
+  );
+  const guard = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('Print readiness timed out')), timeoutMs + 500);
+  });
+  return Promise.race([poll, guard]).finally(() => clearTimeout(timer));
+}
+
 async function exportDocument(state, mode, message) {
+  if (!state || state.window.isDestroyed()) return;
+  if (state.exporting) {
+    send(state, { type: 'status', value: 'A print or PDF export is already in progress.' });
+    return;
+  }
   if (!state.filePath || !state.lastRendered || !state.lastSettings || message.revision !== state.revision) {
-    send(state, { type: 'status', value: 'The Markdown changed. Try Print or Save PDF again.' });
+    send(state, { type: 'status', value: 'Document changed, try again.' });
     return;
   }
 
-  let pdfTarget = null;
-  if (mode === 'pdf') {
-    const base = path.basename(state.filePath, path.extname(state.filePath));
-    const picked = await dialog.showSaveDialog(state.window, {
-      title: 'Save as PDF',
-      defaultPath: path.join(path.dirname(state.filePath), `${base}.pdf`),
-      filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
-    });
-    if (picked.canceled || !picked.filePath) return;
-    pdfTarget = picked.filePath;
-  }
-
-  const nonce = crypto.randomBytes(16).toString('base64url');
-  const html = printPage({
+  // Capture one immutable snapshot of the exact approved revision before any async boundary.
+  const snapshot = {
+    windowId: state.id,
+    filePath: state.filePath,
+    title: path.basename(state.filePath),
     html: state.lastRendered.html,
     dir: state.lastRendered.dir,
-    settings: state.lastSettings,
-    title: path.basename(state.filePath),
-    css: `${APP_ORIGIN}/media/viewer.css`,
-    katexCss: `${APP_ORIGIN}/dist/katex/katex.min.css`,
-    scriptNonce: nonce,
+    settings: { ...state.lastSettings },
+    revision: state.revision,
+    imageTokens: new Map(state.imageTokens),
     diagrams: message.diagrams,
-    csp: desktopPrintCsp(nonce),
-    autoPrint: false,
-  });
+  };
 
-  const token = crypto.randomBytes(12).toString('hex');
-  printSnapshots.set(token, html);
-
-  const printWin = new BrowserWindow({
-    show: false,
-    webPreferences: {
-      nodeIntegration: false,
-      contextIsolation: true,
-      sandbox: true,
-      webSecurity: true,
-      allowRunningInsecureContent: false,
-      webviewTag: false,
-    },
-  });
-  printWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  printWin.webContents.on('will-navigate', (event) => event.preventDefault());
-
+  state.exporting = true;
+  let printToken = null;
+  let printWin = null;
   try {
-    await printWin.loadURL(`${APP_SCHEME}://print/${token}`);
-    await printWin.webContents.executeJavaScript(
-      'new Promise((resolve) => { const check = () => window.__mdReaderPrintReady ? resolve(true) : setTimeout(check, 25); check(); })'
-    );
+    let pdfTarget = null;
     if (mode === 'pdf') {
+      const base = path.basename(snapshot.filePath, path.extname(snapshot.filePath));
+      const picked = await dialog.showSaveDialog(state.window, {
+        title: 'Save as PDF',
+        defaultPath: path.join(path.dirname(snapshot.filePath), `${base}.pdf`),
+        filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
+      });
+      if (state.window.isDestroyed() || picked.canceled || !picked.filePath) return;
+      if (state.revision !== snapshot.revision || state.filePath !== snapshot.filePath) {
+        send(state, { type: 'status', value: 'Document changed, try again.' });
+        return;
+      }
+      pdfTarget = picked.filePath;
+    }
+
+    printToken = crypto.randomBytes(12).toString('hex');
+    const docPrefix = `${APP_SCHEME}://doc/${snapshot.windowId}/`;
+    const scopedHtml = snapshot.html.split(docPrefix).join(`${APP_SCHEME}://print-doc/${printToken}/`);
+    const nonce = crypto.randomBytes(16).toString('base64url');
+    const html = printPage({
+      html: scopedHtml,
+      dir: snapshot.dir,
+      settings: snapshot.settings,
+      title: snapshot.title,
+      css: `${APP_ORIGIN}/media/viewer.css`,
+      katexCss: `${APP_ORIGIN}/dist/katex/katex.min.css`,
+      scriptNonce: nonce,
+      diagrams: snapshot.diagrams,
+      csp: desktopPrintCsp(nonce),
+      autoPrint: false,
+    });
+
+    printSnapshots.set(printToken, {
+      html,
+      imageTokens: snapshot.imageTokens,
+      served: false,
+    });
+
+    printWin = new BrowserWindow({
+      show: false,
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+        webSecurity: true,
+        allowRunningInsecureContent: false,
+        webviewTag: false,
+      },
+    });
+    printWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    printWin.webContents.on('will-navigate', (event) => event.preventDefault());
+
+    await printWin.loadURL(`${APP_SCHEME}://print/${printToken}`);
+    if (state.window.isDestroyed() || printWin.isDestroyed()) return;
+    await waitForPrintReady(printWin.webContents, PRINT_READY_TIMEOUT_MS);
+    if (state.window.isDestroyed() || printWin.isDestroyed()) return;
+
+    if (mode === 'pdf') {
+      if (state.revision !== snapshot.revision || state.filePath !== snapshot.filePath) {
+        send(state, { type: 'status', value: 'Document changed, try again.' });
+        return;
+      }
       const pdfBytes = await printWin.webContents.printToPDF({
         printBackground: true,
         pageSize: 'A4',
       });
+      if (state.window.isDestroyed()) return;
+      if (state.revision !== snapshot.revision || state.filePath !== snapshot.filePath) {
+        send(state, { type: 'status', value: 'Document changed, try again.' });
+        return;
+      }
       await fs.promises.writeFile(pdfTarget, pdfBytes);
       send(state, { type: 'status', value: `Saved PDF to ${path.basename(pdfTarget)}.` });
     } else {
@@ -393,8 +485,9 @@ async function exportDocument(state, mode, message) {
   } catch {
     send(state, { type: 'status', value: mode === 'pdf' ? 'Could not save PDF.' : 'Could not open print dialog.' });
   } finally {
-    printSnapshots.delete(token);
-    if (!printWin.isDestroyed()) printWin.destroy();
+    if (printToken) printSnapshots.delete(printToken);
+    if (printWin && !printWin.isDestroyed()) printWin.destroy();
+    state.exporting = false;
   }
 }
 
@@ -402,7 +495,11 @@ async function handleLink(state, href) {
   if (!state.allowedLinks.has(href)) return;
   const kind = classifyLink(href);
   if (kind === 'external') {
-    await electronShell.openExternal(href);
+    try {
+      await electronShell.openExternal(href);
+    } catch {
+      send(state, { type: 'status', value: 'Could not open external link.' });
+    }
     return;
   }
   if (kind !== 'relative' || !state.resolve) return;
@@ -434,55 +531,59 @@ function registerIpc() {
     const state = stateForSender(event.sender);
     if (!state) return;
 
-    switch (message.type) {
-      case 'ready':
-        state.ready = true;
-        if (state.pendingFile) {
-          const initial = state.pendingFile;
-          state.pendingFile = null;
-          renderFile(state, initial);
-        } else if (state.filePath) {
-          renderFile(state, state.filePath);
-        } else {
-          sendSettingsUpdate(state);
-        }
-        break;
-      case 'openFile':
-        await openFileDialog(state);
-        break;
-      case 'setMode':
-        if (state.filePath) {
-          configStore.setMode(state.filePath, message.value);
-          renderFile(state, state.filePath, { preserveAnchor: true });
-        }
-        break;
-      case 'setFontSize':
-        configStore.setFontSize(message.value);
-        for (const entry of windows.values()) sendSettingsUpdate(entry);
-        break;
-      case 'setAppearance':
-        configStore.setAppearance(message.value);
-        for (const entry of windows.values()) sendSettingsUpdate(entry);
-        break;
-      case 'link':
-        await handleLink(state, message.href);
-        break;
-      case 'editSource':
-        openExternalEditor(state);
-        break;
-      case 'copyCode':
-        clipboard.writeText(message.value);
-        send(state, { type: 'status', value: 'Code copied.' });
-        break;
-      case 'copied':
-        send(state, { type: 'status', value: 'Copied with formatting.' });
-        break;
-      case 'print':
-        await exportDocument(state, 'print', message);
-        break;
-      case 'savePdf':
-        await exportDocument(state, 'pdf', message);
-        break;
+    try {
+      switch (message.type) {
+        case 'ready':
+          state.ready = true;
+          if (state.pendingFile) {
+            const initial = state.pendingFile;
+            state.pendingFile = null;
+            renderFile(state, initial);
+          } else if (state.filePath) {
+            renderFile(state, state.filePath);
+          } else {
+            sendSettingsUpdate(state);
+          }
+          break;
+        case 'openFile':
+          await openFileDialog(state);
+          break;
+        case 'setMode':
+          if (state.filePath) {
+            safeSavePreference(state, () => configStore.setMode(state.filePath, message.value));
+            renderFile(state, state.filePath, { preserveAnchor: true });
+          }
+          break;
+        case 'setFontSize':
+          safeSavePreference(state, () => configStore.setFontSize(message.value));
+          for (const entry of windows.values()) sendSettingsUpdate(entry);
+          break;
+        case 'setAppearance':
+          safeSavePreference(state, () => configStore.setAppearance(message.value));
+          for (const entry of windows.values()) sendSettingsUpdate(entry);
+          break;
+        case 'link':
+          await handleLink(state, message.href);
+          break;
+        case 'editSource':
+          openExternalEditor(state);
+          break;
+        case 'copyCode':
+          clipboard.writeText(message.value);
+          send(state, { type: 'status', value: 'Code copied.' });
+          break;
+        case 'copied':
+          send(state, { type: 'status', value: 'Copied with formatting.' });
+          break;
+        case 'print':
+          await exportDocument(state, 'print', message);
+          break;
+        case 'savePdf':
+          await exportDocument(state, 'pdf', message);
+          break;
+      }
+    } catch {
+      send(state, { type: 'status', value: 'Could not complete this action.' });
     }
   });
 
@@ -490,7 +591,11 @@ function registerIpc() {
     if (!isTrustedSender(event)) return;
     const state = stateForSender(event.sender);
     if (!state) return;
-    renderFile(state, filePath);
+    try {
+      renderFile(state, filePath);
+    } catch {
+      send(state, { type: 'status', value: 'Could not open dropped file.' });
+    }
   });
 }
 
@@ -501,6 +606,11 @@ function buildMenu() {
     for (const entry of windows.values()) if (entry.window === focused) return entry;
     return null;
   };
+  const applyAll = (updateFn) => {
+    const st = activeState();
+    safeSavePreference(st, updateFn);
+    for (const entry of windows.values()) sendSettingsUpdate(entry);
+  };
   const template = [
     {
       label: '&File',
@@ -508,7 +618,7 @@ function buildMenu() {
         {
           label: '&Open Markdown File…',
           accelerator: 'CmdOrCtrl+O',
-          click: () => { const st = activeState(); if (st) openFileDialog(st); },
+          click: () => { const st = activeState(); if (st) openFileDialog(st).catch(() => {}); },
         },
         {
           label: '&New Window',
@@ -524,7 +634,9 @@ function buildMenu() {
           label: '&Reveal in File Explorer',
           click: () => {
             const st = activeState();
-            if (st?.filePath) electronShell.showItemInFolder(st.filePath);
+            if (st?.filePath) {
+              try { electronShell.showItemInFolder(st.filePath); } catch {}
+            }
           },
         },
         { type: 'separator' },
@@ -561,36 +673,24 @@ function buildMenu() {
         {
           label: 'Larger Text',
           accelerator: 'CmdOrCtrl+=',
-          click: () => {
-            configStore.setFontSize(configStore.data.fontSize + 1);
-            for (const entry of windows.values()) sendSettingsUpdate(entry);
-          },
+          click: () => applyAll(() => configStore.setFontSize(configStore.data.fontSize + 1)),
         },
         {
           label: 'Smaller Text',
           accelerator: 'CmdOrCtrl+-',
-          click: () => {
-            configStore.setFontSize(configStore.data.fontSize - 1);
-            for (const entry of windows.values()) sendSettingsUpdate(entry);
-          },
+          click: () => applyAll(() => configStore.setFontSize(configStore.data.fontSize - 1)),
         },
         {
           label: 'Reset Text Size',
           accelerator: 'CmdOrCtrl+0',
-          click: () => {
-            configStore.setFontSize(FONT_SIZE);
-            for (const entry of windows.values()) sendSettingsUpdate(entry);
-          },
+          click: () => applyAll(() => configStore.setFontSize(FONT_SIZE)),
         },
         { type: 'separator' },
         {
           label: 'Appearance',
           submenu: ['auto', 'light', 'dark'].map((value) => ({
             label: value === 'auto' ? 'System theme' : value[0].toUpperCase() + value.slice(1),
-            click: () => {
-              configStore.setAppearance(value);
-              for (const entry of windows.values()) sendSettingsUpdate(entry);
-            },
+            click: () => applyAll(() => configStore.setAppearance(value)),
           })),
         },
       ],
@@ -607,7 +707,7 @@ function buildMenu() {
               title: 'About Md Reader RTL',
               message: `Md Reader RTL ${app.getVersion()}`,
               detail: 'Offline Markdown reader for Persian, Arabic, and mixed RTL/LTR technical documents.\n\nMIT License. Independent derivative of HiTLandco/hit-mdviewer. Includes Vazirmatn (SIL OFL 1.1).',
-            });
+            }).catch(() => {});
           },
         },
       ],
@@ -642,6 +742,7 @@ function createWindow(initialFile) {
     id,
     window,
     ready: false,
+    exporting: false,
     filePath: null,
     pendingFile: initialFile || null,
     resolve: null,

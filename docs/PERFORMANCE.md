@@ -36,9 +36,10 @@ The generated fixture contains 1,100 headings, 12,633 lines, 1,100 tables, 367 c
 
 | Renderer / Environment | Median render | Median heap increase during render | Output HTML |
 | --- | ---: | ---: | ---: |
-| Foundation `43f06b2` (Node 26.3.0, Windows x64) | 104.47 ms | 34.02 MiB | 593,935 bytes |
-| Feature renderer with per-document KaTeX cache (Node 26.3.0, Windows x64) | 157.97 ms | 29.15 MiB | 2,036,723 bytes |
-| v0.2.4 renderer (Node 26.13.1, Windows x64) | 243.28 ms | 29.19 MiB | 2,036,723 bytes |
+| Foundation `43f06b2` (Node 26.3.0, Windows x64, prior run) | 104.47 ms | 34.02 MiB | 593,935 bytes |
+| Feature renderer with per-document KaTeX cache (Node 26.3.0, Windows x64, prior run) | 157.97 ms | 29.15 MiB | 2,036,723 bytes |
+| `main` `d754ca4` / v0.2.3 (Node 26.13.1, Windows x64, same-environment control) | 222.48 ms | 29.20 MiB | 2,036,723 bytes |
+| v0.2.4 renderer (Node 26.13.1, Windows x64, same-environment comparison) | 210.30 ms | 29.18 MiB | 2,036,723 bytes |
 
 Run `npm run benchmark` (`node --expose-gc scripts/benchmark.js`). Live typing is debounced, theme and typography changes reuse rendered HTML, search indexing is deferred until Find is used, and Mermaid loads lazily when a diagram nears the viewport.
 

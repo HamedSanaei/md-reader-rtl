@@ -38,7 +38,9 @@ test('packaged Windows app launches empty state, enforces strict security sandbo
   fs.mkdirSync(docsDir, { recursive: true });
 
   const pixelPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX1sAAAAASUVORK5CYII=', 'base64');
-  const imageName = 'تصویر نمونه.png';
+  const assetsSubDir = path.join(docsDir, 'assets');
+  fs.mkdirSync(assetsSubDir, { recursive: true });
+  const imageName = 'assets/تصویر نمونه.png';
   fs.writeFileSync(path.join(docsDir, imageName), pixelPng);
 
   const mainMd = path.join(docsDir, 'راهنمای استقرار ۱.md');
@@ -208,9 +210,75 @@ test('packaged Windows app launches empty state, enforces strict security sandbo
     fs.writeFileSync(mainMd, fullMarkdown, 'utf8');
     await docRun.page.locator('#content h1').filter({ hasText: 'زنده در دسکتاپ' }).waitFor({ state: 'detached', timeout: 10_000 });
 
-    // Save PDF end-to-end
+    // Save PDF revision-race check: hold mocked Save dialog open while the document changes from A -> B
+    // (reordered diagrams + updated heading + local image), verify NO stale/mixed PDF is written,
+    // then retry and verify the exported PDF reflects revision B.
+    const stalePdfOut = path.join(tmp, 'stale-should-not-exist.pdf');
     const pdfOut = path.join(tmp, 'exported.pdf');
     await docRun.app.evaluate(({ dialog }, target) => {
+      globalThis.__releaseSaveDialog = null;
+      dialog.showSaveDialog = () => new Promise((resolve) => {
+        globalThis.__releaseSaveDialog = () => resolve({ canceled: false, filePath: target });
+      });
+    }, stalePdfOut);
+    await docRun.page.locator('#save-pdf').click();
+    await docRun.app.evaluate(() => new Promise((resolve) => {
+      const wait = () => globalThis.__releaseSaveDialog ? resolve(true) : setTimeout(wait, 20);
+      wait();
+    }));
+
+    // Mutate document on disk to Revision B with reordered diagrams while dialog is open.
+    const revBMarkdown = [
+      '# نسخه دوم سند پی‌دی‌اف',
+      '',
+      'UNIQUE_REV_B_TOKEN_98765',
+      '',
+      '```mermaid',
+      'flowchart LR',
+      '    B1[SecondFirst] --> B2[Done]',
+      '```',
+      '',
+      `![تصویر محلی](<${imageName}>)`,
+      '[لینک بیرونی](https://example.invalid/)',
+    ].join('\n');
+    fs.writeFileSync(mainMd, revBMarkdown, 'utf8');
+    await docRun.page.locator('#content h1').filter({ hasText: 'نسخه دوم سند پی‌دی‌اف' }).waitFor({ state: 'visible', timeout: 15_000 });
+    await docRun.page.locator('figure.diagram .diagram-image').first().waitFor({ state: 'visible', timeout: 25_000 });
+
+    // Release the pending dialog from Revision A -> must cancel without writing stalePdfOut.
+    await docRun.app.evaluate(() => globalThis.__releaseSaveDialog());
+    await docRun.page.waitForFunction(() => /Document changed, try again/.test(document.getElementById('reader-status').textContent), { timeout: 10_000 });
+    assert.equal(fs.existsSync(stalePdfOut), false, 'stale export must never write a mixed-revision PDF');
+
+    // Canceled Save dialog leaves app responsive and writes nothing.
+    const canceledPdf = path.join(tmp, 'canceled.pdf');
+    await docRun.app.evaluate(({ dialog }) => {
+      dialog.showSaveDialog = async () => ({ canceled: true, filePath: '' });
+    });
+    await docRun.page.locator('#save-pdf').click();
+    await new Promise((r) => setTimeout(r, 250));
+    assert.equal(fs.existsSync(canceledPdf), false);
+
+    // Retry Save PDF on Revision B -> capture the hidden print BrowserWindow DOM before printToPDF
+    // and assert it contains Revision B heading/text, reordered diagram, and loaded local raster image.
+    await docRun.app.evaluate(({ app, dialog }, target) => {
+      globalThis.__capturedPrintDom = null;
+      app.once('browser-window-created', (_event, win) => {
+        const origPrintToPdf = win.webContents.printToPDF.bind(win.webContents);
+        win.webContents.printToPDF = async (opts) => {
+          globalThis.__capturedPrintDom = await win.webContents.executeJavaScript(`(() => ({
+            text: document.getElementById('content')?.innerText || '',
+            dir: document.getElementById('content')?.getAttribute('dir'),
+            images: [...document.images].map((img) => ({
+              alt: img.alt,
+              srcPrefix: img.src.slice(0, 32),
+              width: img.naturalWidth,
+              svgText: img.src.startsWith('data:image/svg+xml;base64,') ? atob(img.src.slice(26)) : '',
+            })),
+          }))()`);
+          return origPrintToPdf(opts);
+        };
+      });
       dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
     }, pdfOut);
     await docRun.page.locator('#save-pdf').click();
@@ -218,6 +286,56 @@ test('packaged Windows app launches empty state, enforces strict security sandbo
     const pdfBytes = fs.readFileSync(pdfOut);
     assert.match(pdfBytes.subarray(0, 5).toString('ascii'), /^%PDF-/);
     assert.ok(pdfBytes.length > 5000, 'exported PDF should contain full document content');
+    assert.match(pdfBytes.toString('latin1'), /\/Subtype\s+\/Image/, 'exported PDF must embed rendered diagram/local image');
+    const capturedPrint = await docRun.app.evaluate(() => globalThis.__capturedPrintDom);
+    assert.ok(capturedPrint, 'hidden print window should have rendered Revision B');
+    assert.equal(capturedPrint.dir, 'rtl');
+    assert.match(capturedPrint.text, /نسخه دوم سند پی‌دی‌اف/);
+    assert.match(capturedPrint.text, /UNIQUE_REV_B_TOKEN_98765/);
+    assert.doesNotMatch(capturedPrint.text, /راهنمای استقرار/);
+    const diagramImg = capturedPrint.images.find((i) => i.srcPrefix.startsWith('data:image/svg+xml;base64,'));
+    const localImg = capturedPrint.images.find((i) => i.srcPrefix.startsWith('mdreader://print-doc/'));
+    assert.ok(diagramImg && diagramImg.width > 0, 'Revision B Mermaid diagram must render in print window');
+    assert.match(diagramImg.svgText, /SecondFirst/);
+    assert.doesNotMatch(diagramImg.svgText, /Application/);
+    assert.ok(localImg && localImg.width > 0, 'Local raster image must load via scoped mdreader://print-doc/ token');
+
+    // Verify rejected external openExternal does not crash the app and another file can still open afterward.
+    await docRun.app.evaluate(({ shell }) => {
+      const orig = shell.openExternal.bind(shell);
+      shell.openExternal = async () => { throw new Error('Simulated OS handler error'); };
+      globalThis.__restoreOpenExternal = () => { shell.openExternal = orig; };
+    });
+    await docRun.page.getByRole('link', { name: 'لینک بیرونی' }).click();
+    await docRun.page.waitForFunction(() => /Could not open external link/.test(document.getElementById('reader-status').textContent), { timeout: 10_000 });
+    await docRun.app.evaluate(() => globalThis.__restoreOpenExternal());
+
+    // Verify local raster token is denied via mdreader://doc/ if ancestor directory is replaced by a junction escape.
+    const currentImgUrl = await docRun.page.getByAltText('تصویر محلی').getAttribute('src');
+    assert.match(currentImgUrl, /^mdreader:\/\/doc\/\d+\/[a-f0-9]{24}$/);
+    const probeImage = (url) => docRun.page.evaluate((u) => new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(img.naturalWidth > 0);
+      img.onerror = () => resolve(false);
+      img.src = u;
+    }), url);
+    assert.equal(await probeImage(currentImgUrl + '?probe=1'), true, 'legitimate local raster must load');
+    const outsideAssets = path.join(tmp, 'outside-assets');
+    fs.mkdirSync(outsideAssets, { recursive: true });
+    fs.writeFileSync(path.join(outsideAssets, path.basename(imageName)), pixelPng);
+    fs.rmSync(assetsSubDir, { recursive: true, force: true });
+    fs.symlinkSync(outsideAssets, assetsSubDir, process.platform === 'win32' ? 'junction' : 'dir');
+    try {
+      assert.equal(await probeImage(currentImgUrl + '?probe=2'), false, 'junction escape outside doc root must be denied by mdreader://doc/');
+    } finally {
+      fs.rmSync(assetsSubDir, { recursive: true, force: true });
+      fs.mkdirSync(assetsSubDir, { recursive: true });
+      fs.writeFileSync(path.join(docsDir, imageName), pixelPng);
+    }
+
+    // Restore original fullMarkdown for remaining link/restart assertions.
+    fs.writeFileSync(mainMd, fullMarkdown, 'utf8');
+    await docRun.page.locator('#content h1').filter({ hasText: 'راهنمای استقرار' }).waitFor({ state: 'visible', timeout: 15_000 });
 
     // Change preferences: font size -> 19, appearance -> dark, mode -> ltr
     await docRun.page.locator('#fontUp').click();

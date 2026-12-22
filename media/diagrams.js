@@ -66,6 +66,10 @@ async function generate(body, mermaidConfig) {
   }
 }
 
+function withWarning(result, warning) {
+  return warning && result.payload ? { ...result, warning } : { ...result };
+}
+
 function cached(source, appearance, fontFamily) {
   const parsed = parseDiagramSource(source);
   if (parsed.error) return Promise.resolve({ error: parsed.error });
@@ -75,7 +79,7 @@ function cached(source, appearance, fontFamily) {
     const entry = cache.get(key);
     cache.delete(key);
     cache.set(key, entry);
-    return entry.result;
+    return entry.result.then((result) => withWarning(result, parsed.warning));
   }
 
   const entry = { size: key.length, result: null };
@@ -83,9 +87,8 @@ function cached(source, appearance, fontFamily) {
     .then(() => generate(parsed.source, mermaidConfig))
     .catch(() => ({ error: 'Could not render this Mermaid diagram. Check its syntax and diagram type.' }))
     .then((result) => {
-      const annotated = parsed.warning && result.payload ? { ...result, warning: parsed.warning } : result;
-      if (cache.get(key) !== entry) return annotated;
-      const length = annotated.payload?.length || 0;
+      if (cache.get(key) !== entry) return result;
+      const length = result.payload?.length || 0;
       entry.size += length;
       cacheSize += length;
       while (cache.size > 32 || cacheSize > SVG_CACHE_SIZE) {
@@ -93,12 +96,12 @@ function cached(source, appearance, fontFamily) {
         cacheSize -= cache.get(oldest).size;
         cache.delete(oldest);
       }
-      return annotated;
+      return result;
     });
   cache.set(key, entry);
   cacheSize += entry.size;
   queue = entry.result;
-  return entry.result;
+  return entry.result.then((result) => withWarning(result, parsed.warning));
 }
 
 function renderFigure(root, state, figure) {
