@@ -34,12 +34,16 @@ Download `MdReaderRTL-0.2.4-win-x64-setup.exe` (and verify its `.sha256` checksu
 
 ## What you can do
 
+- Browse linked Markdown documents and local folders in the Files sidebar alongside the outline.
+- Pick the interface language, responsive document width, and prose font in the reader settings.
+- Read with Vazirmatn or Dastkhat offline, or select an installed font. Adjust type size and line height in the same settings.
 - Read mixed-direction prose with automatic detection or choose RTL or LTR per document.
 - Render Mermaid and KaTeX offline, with safe visual Mermaid initialization directives (`theme`, `flowchart.curve`, `flowchart.nodeSpacing`, `flowchart.rankSpacing`), SVG downloads, and readable source fallback for invalid input.
 - Read syntax-highlighted code, task lists, tables, GitHub-style alerts, footnotes, and YAML frontmatter.
 - Jump between headings with **Outline**. Use **Find** to search in Persian, Arabic, and English.
-- Use bundled Vazirmatn, your own fonts, and adjustable type size, line height, and reading width.
 - Select **Print** or **Save PDF** to print or save a local PDF with preserved fonts, direction, images, math, and diagrams.
+
+[Persian reader screenshot](media/screenshots/reader-fa.png) · [English settings screenshot](media/screenshots/settings-en.png)
 
 [User guide](docs/USER_GUIDE.md) · [Markdown syntax](docs/MARKDOWN.md) · [Settings](docs/USER_GUIDE.md#settings) · [Troubleshooting](docs/USER_GUIDE.md#troubleshooting)
 

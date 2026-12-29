@@ -30,4 +30,11 @@ The desktop application lives in an isolated `desktop/` workspace with its own E
 - `desktop/lib/security.js` enforces IPC sender/origin validation, local Markdown path checks (rejecting UNC/network paths and traversal), static asset allowlisting, network request blocking, and deterministic Microsoft Store version mapping.
 - `desktop/lib/config.js` persists validated typography, appearance, and bounded per-file direction modes to `settings.json` in the user's local application data folder.
 
+## Shared preferences and file navigation
+
+- `src/settings.js` validates each preference for both hosts and resolves screen width and prose font. The webview applies the width to its grid column. The print builder selects embeddable fonts and sizes pages independently.
+- `src/i18n.js` resolves the selected or host BCP 47 locale. It loads only the required offline catalogs. Document direction stays on the Markdown content element. Native VS Code contributions use `package.nls*.json`. See [Localization](LOCALIZATION.md).
+- `src/file-navigation.js` maintains bounded history and lazy trees. The Markdown parser supplies plain-text labels and local links. Each host supplies document access and uses its existing navigation flow. VS Code reads open buffers when available. The Electron bridge transfers validated actions and opaque tree identifiers.
+- Each window or editor group maintains its own navigation state. The model caches up to four recent linked roots, bounds directory and document work, and revalidates cached branches on access. Document edits invalidate matching linked branches.
+
 See [Security](SECURITY.md) for the trust boundaries and [Performance](PERFORMANCE.md) for startup and rendering measurements.
