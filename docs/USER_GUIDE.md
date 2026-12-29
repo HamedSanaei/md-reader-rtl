@@ -1,6 +1,14 @@
 # User guide
 
-Open Markdown in desktop VS Code (or the standalone Windows app) and choose **Md Reader RTL: Open in Viewer** when needed. Use **Auto**, **RTL**, or **LTR** to control prose direction. The setting is saved per document. **Edit Source** opens text beside the reader in VS Code, or opens the document in Windows Notepad in the standalone Windows app.
+Open Markdown in desktop VS Code (or the standalone Windows app) and choose **Md Reader RTL: Open in Viewer** when needed. Use **Auto**, **RTL**, or **LTR** to control prose direction. The setting is saved per document.
+
+## Edit Markdown
+
+- **Reader** opens by default. **Edit Source** in VS Code opens its native Markdown editor beside the live preview. VS Code manages saving, undo, autosave, recovery, and source differences.
+- In the Windows app, choose **Source** to edit Markdown in place. Turn on **Live preview** to see unsaved changes alongside it. Use **Save** (`Ctrl+S`) or **Save As** (`Ctrl+Shift+S`). **File → Edit in Notepad** is also available.
+- Choose **Visual** in either app and click a block to edit its formatted text. Use the toolbar for headings, emphasis, lists, links, local images, fenced code, and tables. Undo and Redo apply within the active visual block. **Add a block** appends content at the end.
+- Choose **Edit the source of this block** for Mermaid, math, frontmatter, footnotes, alerts, raw HTML, and other special syntax. The preview uses the same renderer as Reader. Source and Visual operate on the same Markdown, and Visual only rewrites the edited block. In the preview languages, new editing labels can fall back to English.
+- If Windows reports that the file changed on disk, use **Save As** to keep the draft alongside the externally edited original. If another view changed the document while you typed, copy your draft before choosing **Load current text**. Windows prompts before closing an editor or navigating away from an unsaved draft.
 
 ## Standalone Windows app
 

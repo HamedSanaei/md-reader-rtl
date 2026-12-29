@@ -8,6 +8,9 @@
 - Localized the reader interface in ten languages with an automatic language setting and separate UI and document directions. Seven additional locales are marked as preview (#29).
 - Synchronized Files with the active document and rejected stale tree actions. Added continuation for large branches and kept printed labels in the selected language.
 - Refresh the visible linked tree after source edits, skip unavailable entries in reading history, and cancel PDF or print preparation when Mermaid output becomes stale.
+- Added Windows Source editing with live preview, Save As, and protection for unsaved changes. VS Code Source uses its native editor beside the reader (#30).
+- Added a lazy Visual Markdown editor for formatted text, lists, code and tables. Special syntax remains editable in Markdown source with the reader preview (#31).
+- Added a permanent Windows x64 installer link and matching checksum for stable GitHub releases (#25).
 
 ## 0.2.4
 

@@ -19,6 +19,7 @@ const STATIC_ASSETS = new Map([
   ['/media/fonts/Dastkhat-Variable.woff2', 'font/woff2'],
   ['/media/fonts/Vazirmatn-Variable.woff2', 'font/woff2'],
   ['/dist/diagrams.js', 'text/javascript; charset=utf-8'],
+  ['/dist/editor.js', 'text/javascript; charset=utf-8'],
   ['/dist/katex/katex.min.css', 'text/css; charset=utf-8'],
 ]);
 
@@ -77,6 +78,10 @@ function validDesktopMessage(message) {
   if (!message || typeof message !== 'object' || Array.isArray(message)) return false;
   if (message.type === 'openFile') return true;
   if (message.type === 'chooseTreeFolder') return validFileContext(message);
+  if (message.type === 'editorSaveAs') return require('../../src/editing').validEditorMessage({ ...message, type: 'editorSave' });
+  if (message.type === 'editorFlushed') {
+    return typeof message.token === 'string' && /^[a-f0-9-]{36}$/.test(message.token) && typeof message.ok === 'boolean';
+  }
   if (message.type === 'savePdf') {
     return Number.isSafeInteger(message.revision) && Array.isArray(message.diagrams) && message.diagrams.length <= 500;
   }

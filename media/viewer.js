@@ -15,6 +15,8 @@
   const print = document.getElementById('print');
   const savePdf = document.getElementById('save-pdf');
   const editButton = document.getElementById('edit');
+  const visualButton = document.getElementById('visual-mode');
+  const readerButton = document.getElementById('read-mode');
   const outlineToggle = document.getElementById('outline-toggle');
   const searchToggle = document.getElementById('search-toggle');
   const status = document.getElementById('reader-status');
@@ -126,9 +128,11 @@
 
   const diagrams = globalThis.MdReaderDiagrams;
   let renderRevision;
+  let editor;
+  let editorImport;
 
   function setDocumentControlsEnabled(enabled) {
-    for (const control of [copyButton, print, savePdf, editButton, outlineToggle, searchToggle, document.getElementById('files-toggle')]) {
+    for (const control of [copyButton, print, savePdf, editButton, readerButton, visualButton, outlineToggle, searchToggle, document.getElementById('files-toggle')]) {
       if (control) control.disabled = !enabled;
     }
   }
@@ -175,6 +179,7 @@
     document.querySelectorAll('button[data-mode]').forEach((button) => {
       button.setAttribute('aria-pressed', String(button.dataset.mode === data.mode));
     });
+    editor?.updateLabels();
     return renderDiagram;
   }
 
@@ -198,6 +203,7 @@
     } else if (data.type === 'settings') {
       if (applySettings(data)) refreshDiagrams();
     } else if (data.type === 'empty') {
+      editor?.reset();
       applySettings(data);
       renderRevision = undefined;
       content.innerHTML = '';
@@ -206,11 +212,13 @@
       setDocumentControlsEnabled(false);
       navigation.refresh([]);
     } else if (data.type === 'render') {
+      if (data.resetEditor) editor?.reset();
       applySettings(data);
       renderRevision = data.revision;
       content.hidden = false;
       if (emptyState) emptyState.hidden = true;
       setDocumentControlsEnabled(true);
+      if (visualButton) visualButton.disabled = !data.editorAvailable;
       content.dir = data.dir;
       content.innerHTML = data.html;
       translateDocument();
@@ -220,6 +228,12 @@
       navigation.refresh(data.headings || []);
       refreshDiagrams();
       if (typeof data.anchor === 'string') navigation.jumpTo(data.anchor);
+      editor?.previewUpdated();
+    } else if (data.type === 'editorState' && editorImport) {
+      editorImport.then((active) => active?.receive(data));
+    } else if (data.type === 'editorFlush' || data.type === 'editorUnfreeze' || data.type === 'editorIntent') {
+      if (editor) editor.hostAction(data);
+      else if (data.type === 'editorFlush') vscode.postMessage({ type: 'editorFlushed', token: data.token, ok: true });
     } else if (data.type === 'anchor' && typeof data.anchor === 'string') {
       navigation.jumpTo(data.anchor);
     } else if (data.type === 'status' && typeof data.value === 'string') {
@@ -241,12 +255,33 @@
   fontDown.addEventListener('click', () => post('setFontSize', settings.fontSize - 1));
   fontUp.addEventListener('click', () => post('setFontSize', settings.fontSize + 1));
   appearance.addEventListener('change', () => post('setAppearance', appearance.value));
-  editButton.addEventListener('click', () => post('editSource'));
+  if (!vscode.isDesktop) editButton.addEventListener('click', () => {
+    if (!editor || editor.canSwitch('raw')) post('editSource');
+  });
+  for (const button of document.querySelectorAll('[data-edit-mode]')) {
+    button.addEventListener('click', async () => {
+      const mode = button.dataset.editMode;
+      if (mode === 'reader' && !editorImport) return;
+      if (!editorImport) {
+        editorImport = import(body.dataset.editorModule).then(({ createEditor }) => {
+          editor = createEditor({ host: vscode, content, t, notify });
+          return editor;
+        }).catch(() => {
+          editorImport = null;
+          notify(t('editorUnavailable'));
+          return null;
+        });
+      }
+      const active = await editorImport;
+      if (active?.canSwitch(mode)) post('editorMode', mode);
+    });
+  }
   openFile?.addEventListener('click', () => post('openFile'));
   emptyOpen?.addEventListener('click', () => post('openFile'));
 
   async function requestDocumentExport(type, button) {
     if (renderRevision === undefined) return;
+    editor?.showPreview();
     button.disabled = true;
     const revision = renderRevision;
     try {

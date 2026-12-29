@@ -46,6 +46,7 @@ class Provider {
     this.pendingAnchors = new Map();
     this.lastRender = null;
     this.fileSessions = new Map();
+    this.editingDocuments = new Set();
     context.subscriptions.push(this.printFiles);
     const groupsChanged = vscode.window.tabGroups.onDidChangeTabGroups?.(() => this.pruneFileSessions());
     if (groupsChanged) context.subscriptions.push(groupsChanged);
@@ -237,6 +238,43 @@ class Provider {
     let timer;
     let cache;
     let lastSettings;
+    let editorSession;
+    const editorAvailable = document.uri.scheme === 'file' && MARKDOWN_FILE.test(document.uri.fsPath);
+    const editorState = (extra = {}) => {
+      if (!editorSession || item.disposed) return;
+      const { normalizeSource } = require('./editing');
+      webview.postMessage({
+        type: 'editorState', session: editorSession, revision: document.version,
+        source: normalizeSource(document.getText()), dirty: document.isDirty, ...extra,
+      });
+    };
+    const applyEditorChange = async (message) => {
+      if (!editorSession || message.session !== editorSession) return;
+      const { applicableChange, applyChange, normalizeSource, physicalOffset } = require('./editing');
+      const raw = document.getText();
+      const source = normalizeSource(raw);
+      if (message.revision !== document.version || !applicableChange(source, message.change) ||
+          this.editingDocuments.has(key)) {
+        editorState({ request: message.request, accepted: false });
+        return;
+      }
+      const change = message.change;
+      const edit = new vscode.WorkspaceEdit();
+      edit.replace(document.uri, new vscode.Range(
+        document.positionAt(physicalOffset(raw, change.start)),
+        document.positionAt(physicalOffset(raw, change.end)),
+      ), change.text);
+      let accepted = false;
+      this.editingDocuments.add(key);
+      try {
+        accepted = await vscode.workspace.applyEdit(edit) &&
+          normalizeSource(document.getText()) === applyChange(source, change);
+      } finally {
+        this.editingDocuments.delete(key);
+        editorState({ request: message.request, accepted });
+        for (const view of this.panels) if (view !== item && view.key === key) view.editorState();
+      }
+    };
     let allowedLinks = new Set();
     const update = (refresh = false) => {
       if (!ready || item.disposed) return;
@@ -253,7 +291,7 @@ class Provider {
         this.lastRender = { uri: key, ...rendered, settings };
         webview.postMessage({
           type: 'render', html: rendered.html, dir: rendered.dir, headings: rendered.headings,
-          revision: document.version, fileContext, refreshFiles, ...settings,
+          revision: document.version, editorAvailable, fileContext, refreshFiles, ...settings,
         });
       }
       lastSettings = settings;
@@ -261,7 +299,7 @@ class Provider {
     };
 
     const item = {
-      key, panel, get ready() { return ready; }, update,
+      key, panel, get ready() { return ready; }, update, editorState,
       files: null,
       reconcile: (create = false) => {
         item.files = this.fileNavigation(document, panel, root, create);
@@ -276,7 +314,9 @@ class Provider {
     };
     this.panels.add(item);
     const changes = vscode.workspace.onDidChangeTextDocument((event) => {
-      if (event.document.uri.toString() !== key || !event.contentChanges.length) return;
+      if (event.document.uri.toString() !== key) return;
+      if (!this.editingDocuments.has(key)) editorState();
+      if (!event.contentChanges.length) return;
       clearTimeout(timer);
       timer = setTimeout(() => update('linked'), RENDER_DELAY_MS);
     });
@@ -332,6 +372,35 @@ class Provider {
             break;
           case 'editSource':
             await editSource(document.uri);
+            break;
+          case 'editorMode':
+            if (editorAvailable && message.value === 'visual') {
+              const { MAX_EDIT_LENGTH } = require('./editing');
+              if (document.getText().length > MAX_EDIT_LENGTH || document.getText().includes('\0')) {
+                webview.postMessage({ type: 'status', value: this.hostMessage(this.settings(document), 'editorUnavailable') });
+                break;
+              }
+              editorSession ??= crypto.randomUUID();
+              editorState({ mode: 'visual' });
+            } else if (editorSession && message.value === 'reader') {
+              editorState({ mode: 'reader' });
+            }
+            break;
+          case 'editorEdit':
+            await applyEditorChange(message);
+            break;
+          case 'editorSave':
+            if (editorSession && editorSession === message.session) {
+              if (document.version === message.revision && !this.editingDocuments.has(key)) {
+                const saved = await document.save();
+                webview.postMessage({ type: 'status', value: this.hostMessage(this.settings(document),
+                  saved ? 'editorSaved' : 'editorSaveFailed') });
+              }
+              editorState();
+            }
+            break;
+          case 'editorCopyDraft':
+            if (editorSession && editorSession === message.session) await vscode.env.clipboard.writeText(message.value);
             break;
           case 'print':
             if (cache && message.revision === cache.version && cache.version === document.version && lastSettings) {
@@ -440,6 +509,7 @@ class Provider {
       js: asset('viewer.js'),
       navigation: asset('navigation.js'),
       diagrams: runtime('diagrams.js'),
+      editor: runtime('editor.js'),
       nonce,
       csp,
       ui: localization(settings.language, vscode.env?.language),

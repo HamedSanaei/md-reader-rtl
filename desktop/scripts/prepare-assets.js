@@ -53,6 +53,7 @@ async function main() {
   copyDir(path.join(repoRoot, 'dist', 'locales'), path.join(desktopDist, 'locales'));
   copyFile(path.join(repoRoot, 'dist', 'render.js'), path.join(desktopDist, 'render.js'));
   copyFile(path.join(repoRoot, 'dist', 'diagrams.js'), path.join(desktopAssets, 'dist', 'diagrams.js'));
+  copyFile(path.join(repoRoot, 'dist', 'editor.js'), path.join(desktopAssets, 'dist', 'editor.js'));
   copyDir(path.join(repoRoot, 'dist', 'chunks'), path.join(desktopAssets, 'dist', 'chunks'));
   copyDir(path.join(repoRoot, 'dist', 'katex'), path.join(desktopAssets, 'dist', 'katex'));
   copyFile(path.join(repoRoot, 'dist', 'THIRD_PARTY_NOTICES.txt'), path.join(desktopAssets, 'dist', 'THIRD_PARTY_NOTICES.txt'));

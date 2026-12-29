@@ -68,6 +68,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 const windows = new Map();
+const editSessions = new Map();
 const printSnapshots = new Map();
 let configStore;
 let nextWindowId = 1;
@@ -133,6 +134,7 @@ function registerProtocol() {
           js: `${APP_ORIGIN}/media/viewer.js`,
           navigation: `${APP_ORIGIN}/media/navigation.js`,
           diagrams: `${APP_ORIGIN}/dist/diagrams.js`,
+          editor: `${APP_ORIGIN}/dist/editor.js`,
           nonce,
           csp: desktopCsp(nonce),
           host: 'desktop',
@@ -243,11 +245,18 @@ function stopWatcher(state) {
 function watchDocument(state, filePath) {
   stopWatcher(state);
   try {
-    state.watcher = fs.watch(filePath, () => {
+    state.watcher = fs.watch(path.dirname(filePath), (_event, filename) => {
+      if (filename && String(filename).toLowerCase() !== path.basename(filePath).toLowerCase()) return;
       clearTimeout(state.watchTimer);
       state.watchTimer = setTimeout(() => {
         if (state.filePath === filePath && !state.window.isDestroyed()) {
-          renderFile(state, filePath, { preserveAnchor: true, refreshFiles: true });
+          const session = editSessions.get(filePath);
+          if (session) {
+            if (session.refresh()) refreshDraft(session);
+            else publishDraft(session);
+          } else {
+            renderFile(state, filePath, { preserveAnchor: true, refreshFiles: true });
+          }
         }
       }, WATCH_DEBOUNCE_MS);
     });
@@ -266,7 +275,7 @@ function renderFile(state, filePath, options = {}) {
   }
   let text;
   try {
-    text = options.text ?? fs.readFileSync(canonical, 'utf8');
+    text = options.text ?? editSessions.get(canonical)?.raw ?? fs.readFileSync(canonical, 'utf8');
   } catch {
     status(state, 'readFailed');
     return false;
@@ -305,17 +314,20 @@ function renderFile(state, filePath, options = {}) {
   }
   if (options.historyIndex !== undefined) state.files.position(options.historyIndex);
   else if (!options.preserveAnchor) state.files.record(canonical, options.anchor);
+  const switched = state.filePath !== canonical;
+  if (switched) detachEditor(state);
   state.filePath = canonical;
   state.resolve = resolve;
   state.imageTokens = imageTokens;
   state.allowedLinks = new Set(rendered.links || []);
   state.revision += 1;
   state.lastRendered = rendered;
+  state.renderedEditRevision = editSessions.get(canonical)?.revision ?? 0;
   const refreshFiles = options.refreshFiles === true && settings.fileNavigation === 'linked' && state.lastSource !== text;
   state.lastSource = text;
   state.lastSettings = settings;
   if (!state.window.isDestroyed()) {
-    state.window.setTitle(`${path.basename(canonical)} — Md Reader RTL`);
+    setDocumentTitle(state, editSessions.get(canonical)?.dirty);
   }
 
   if (!options.preserveAnchor) watchDocument(state, canonical);
@@ -326,6 +338,8 @@ function renderFile(state, filePath, options = {}) {
     dir: rendered.dir,
     headings: rendered.headings,
     revision: state.revision,
+    editorAvailable: true,
+    resetEditor: switched,
     anchor: options.anchor,
     fileContext: state.files.context(),
     ...(refreshFiles ? { refreshFiles } : {}),
@@ -333,6 +347,159 @@ function renderFile(state, filePath, options = {}) {
     ...settings,
   });
   return true;
+}
+
+function setDocumentTitle(state, dirty) {
+  state.window.setTitle(`${dirty ? '● ' : ''}${path.basename(state.filePath)} — Md Reader RTL`);
+}
+
+function detachEditor(state) {
+  const session = state.editSession;
+  state.editSession = null;
+  if (session && ![...windows.values()].some((entry) => entry.editSession === session)) {
+    clearTimeout(session.previewTimer);
+    editSessions.delete(session.file);
+    for (const entry of windows.values()) {
+      if (entry !== state && entry.filePath === session.file) {
+        renderFile(entry, session.file, { preserveAnchor: true, refreshFiles: true });
+      }
+    }
+  }
+}
+
+function sendEditor(state, session, extra = {}) {
+  send(state, {
+    type: 'editorState', session: session.id, revision: session.revision, source: session.text,
+    dirty: session.dirty, conflict: session.conflict, ...extra,
+  });
+}
+
+function publishDraft(session, skip) {
+  const dirty = session.dirty;
+  for (const entry of windows.values()) {
+    if (entry.filePath !== session.file || entry.window.isDestroyed()) continue;
+    setDocumentTitle(entry, dirty);
+    if (entry !== skip && entry.editSession === session) sendEditor(entry, session);
+  }
+}
+
+function refreshDraft(session) {
+  publishDraft(session);
+  clearTimeout(session.previewTimer);
+  session.previewTimer = setTimeout(() => {
+    if (editSessions.get(session.file) !== session) return;
+    for (const entry of windows.values()) {
+      if (entry.filePath === session.file && !entry.window.isDestroyed()) {
+        renderFile(entry, session.file, { preserveAnchor: true, text: session.raw, refreshFiles: true });
+      }
+    }
+  }, 150);
+}
+
+function enterEditor(state, mode) {
+  if (!state.filePath) return;
+  if (mode !== 'reader' && !state.editSession) {
+    const { EditSession } = require('./lib/edit-session');
+    try {
+      const active = editSessions.get(state.filePath) ?? new EditSession(state.filePath);
+      editSessions.set(state.filePath, active);
+      state.editSession = active;
+    } catch {
+      status(state, 'editorUnavailable');
+      return;
+    }
+  }
+  if (state.editSession) sendEditor(state, state.editSession, { mode });
+}
+
+function saveEditor(state) {
+  const session = state.editSession;
+  if (!session) return false;
+  try {
+    session.save();
+    refreshDraft(session);
+    status(state, 'editorSaved');
+    return true;
+  } catch {
+    session.refresh();
+    publishDraft(session);
+    status(state, session.conflict ? 'editorConflict' : 'editorSaveFailed');
+    return false;
+  }
+}
+
+async function saveEditorAs(state, session, revision) {
+  if (state.saveAsPending) return;
+  state.saveAsPending = true;
+  try {
+    const t = desktopLocale().t;
+    const filename = path.basename(session.file, path.extname(session.file));
+    const result = await dialog.showSaveDialog(state.window, {
+      title: t('editorSaveAs'), defaultPath: path.join(path.dirname(session.file), filename + '-copy.md'),
+      filters: [{ name: t('markdownFiles'), extensions: ['md', 'markdown'] }],
+    });
+    if (result.canceled || !result.filePath || state.window.isDestroyed()) return;
+    if (state.editSession !== session || revision !== session.revision) {
+      status(state, 'changed');
+      return;
+    }
+    const saved = session.saveAs(result.filePath, (file) =>
+      [...windows.values()].some((entry) => entry.filePath === file));
+    if (renderFile(state, saved, { newRoot: true })) status(state, 'editorSaved');
+  } catch {
+    status(state, 'editorSaveFailed');
+  } finally {
+    state.saveAsPending = false;
+  }
+}
+
+function flushEditor(state) {
+  const token = crypto.randomUUID();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => finish(false), 4000);
+    function finish(ok) {
+      clearTimeout(timer);
+      state.editorFlush = null;
+      resolve(ok);
+    }
+    state.editorFlush = { token, finish };
+    send(state, { type: 'editorFlush', token });
+  });
+}
+
+async function leaveDocument(state, action) {
+  if (state.leaving || state.saveAsPending || state.window.isDestroyed()) return false;
+  const session = state.editSession;
+  if (!session) return action();
+  state.leaving = true;
+  try {
+    if (!await flushEditor(state)) {
+      status(state, 'editorPending');
+      return false;
+    }
+    if (state.window.isDestroyed() || state.editSession !== session) return false;
+    if (session.dirty) {
+      const t = desktopLocale().t;
+      const revision = session.revision;
+      const { response } = await dialog.showMessageBox(state.window, {
+        type: 'warning', message: t('editorUnsaved'), detail: path.basename(session.file),
+        buttons: [t('editorSave'), t('editorDiscard'), t('editorCancel')], defaultId: 0, cancelId: 2, noLink: true,
+      });
+      if (state.window.isDestroyed() || state.editSession !== session || session.revision !== revision || response === 2) return false;
+      if (response === 0 && !saveEditor(state)) return false;
+    }
+    return action();
+  } finally {
+    state.leaving = false;
+    send(state, { type: 'editorUnfreeze' });
+  }
+}
+
+async function openDocument(state, candidate, options) {
+  const canonical = validateLocalMarkdownFile(candidate);
+  if (!canonical) { status(state, 'openInvalid'); return false; }
+  if (canonical === state.filePath) return renderFile(state, canonical, options);
+  return leaveDocument(state, () => renderFile(state, canonical, options));
 }
 
 function sendSettingsUpdate(state) {
@@ -360,7 +527,7 @@ async function openFileDialog(state) {
       filters: [{ name: desktopLocale().t('markdownFiles'), extensions: ['md', 'markdown'] }],
     });
     if (state.window.isDestroyed() || result.canceled || !result.filePaths.length) return;
-    renderFile(state, result.filePaths[0], { newRoot: true });
+    await openDocument(state, result.filePaths[0], { newRoot: true });
   } catch {
     status(state, 'pickerFailed');
   }
@@ -439,7 +606,8 @@ async function exportDocument(state, mode, message) {
     status(state, 'exportBusy');
     return;
   }
-  if (!state.filePath || !state.lastRendered || !state.lastSettings || message.revision !== state.revision) {
+  if (!state.filePath || !state.lastRendered || !state.lastSettings || message.revision !== state.revision ||
+      state.renderedEditRevision !== (editSessions.get(state.filePath)?.revision ?? 0)) {
     status(state, 'changed');
     return;
   }
@@ -592,7 +760,7 @@ async function handleLink(state, href) {
   }
   if (MARKDOWN_FILE.test(target)) {
     const { fragment } = splitLink(href);
-    renderFile(state, target, { anchor: fragment || undefined });
+    await openDocument(state, target, { anchor: fragment || undefined });
   } else {
     status(state, 'markdownOnly');
   }
@@ -623,7 +791,7 @@ async function handleFileTree(state, message) {
   files.visible = true;
   const entry = action === 'open' ? files.open(mode, id) :
     action === 'back' || action === 'forward' ? files.step(action === 'back' ? -1 : 1) : undefined;
-  if (entry) renderFile(state, entry.file, { anchor: entry.fragment, historyIndex: entry.index });
+  if (entry) await openDocument(state, entry.file, { anchor: entry.fragment, historyIndex: entry.index });
   if (!files.matches(message)) return;
   const tree = await files.list(mode, action, id);
   if (files === state.files && files.matches(message)) send(state, { type: 'fileTree', request, ...tree });
@@ -665,6 +833,7 @@ function registerIpc() {
             renderFile(state, initial);
           } else if (state.filePath) {
             renderFile(state, state.filePath, { preserveAnchor: true });
+            if (state.editSession) sendEditor(state, state.editSession);
           } else {
             sendSettingsUpdate(state);
           }
@@ -701,7 +870,36 @@ function registerIpc() {
           await handleLink(state, message.href);
           break;
         case 'editSource':
-          openExternalEditor(state);
+          enterEditor(state, 'raw');
+          break;
+        case 'editorMode':
+          if (!state.leaving && !state.saveAsPending) enterEditor(state, message.value);
+          break;
+        case 'editorEdit': {
+          const session = state.editSession;
+          if (!session || message.session !== session.id || state.leaving && !state.editorFlush) break;
+          const accepted = session.edit(message.revision, message.change);
+          sendEditor(state, session, { request: message.request, accepted });
+          if (accepted) refreshDraft(session);
+          break;
+        }
+        case 'editorSave':
+        case 'editorSaveAs': {
+          const session = state.editSession;
+          if (state.leaving || state.saveAsPending || !session || message.session !== session.id) break;
+          if (message.revision !== session.revision) { sendEditor(state, session); break; }
+          if (message.type === 'editorSave') saveEditor(state);
+          else await saveEditorAs(state, session, message.revision);
+          break;
+        }
+        case 'editorFlushed':
+          if (state.editorFlush?.token === message.token) state.editorFlush.finish(message.ok);
+          break;
+        case 'editorCopyDraft':
+          if (state.editSession && message.session === state.editSession.id) {
+            clipboard.writeText(message.value);
+            status(state, 'copied');
+          }
           break;
         case 'copyCode':
           clipboard.writeText(message.value);
@@ -723,12 +921,12 @@ function registerIpc() {
     }
   });
 
-  ipcMain.on('md-reader:open-dropped', (event, filePath) => {
+  ipcMain.on('md-reader:open-dropped', async (event, filePath) => {
     if (!isTrustedSender(event)) return;
     const state = stateForSender(event.sender);
     if (!state) return;
     try {
-      renderFile(state, filePath, { newRoot: true });
+      await openDocument(state, filePath, { newRoot: true });
     } catch {
       status(state, 'openInvalid');
     }
@@ -763,6 +961,16 @@ function buildMenu() {
           click: () => createWindow(null),
         },
         { type: 'separator' },
+        {
+          label: t('editorSave'),
+          accelerator: 'CmdOrCtrl+S',
+          click: () => { const st = activeState(); if (st?.editSession) send(st, { type: 'editorIntent', action: 'editorSave' }); },
+        },
+        {
+          label: t('editorSaveAs'),
+          accelerator: 'CmdOrCtrl+Shift+S',
+          click: () => { const st = activeState(); if (st?.editSession) send(st, { type: 'editorIntent', action: 'editorSaveAs' }); },
+        },
         {
           label: t('editNotepad'),
           click: () => { const st = activeState(); if (st) openExternalEditor(st); },
@@ -800,7 +1008,11 @@ function buildMenu() {
     {
       label: t('editMenu'),
       submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { role: 'cut' },
         { role: 'copy', label: t('copy') },
+        { role: 'paste' },
         { role: 'selectAll', label: t('selectAll') },
       ],
     },
@@ -901,10 +1113,26 @@ function createWindow(initialFile) {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.webContents.on('will-attach-webview', (event) => event.preventDefault());
+  window.on('focus', () => {
+    const editSession = editSessions.get(state.filePath);
+    if (editSession?.refresh()) refreshDraft(editSession);
+    else if (editSession) publishDraft(editSession);
+  });
+  window.on('close', (event) => {
+    if (!state.editSession || state.closeApproved) return;
+    event.preventDefault();
+    leaveDocument(state, () => {
+      state.closeApproved = true;
+      window.close();
+      return true;
+    }).catch(() => status(state, 'editorPending'));
+  });
   window.on('closed', () => {
+    state.editorFlush?.finish(false);
     stopWatcher(state);
     state.files?.dispose();
     windows.delete(id);
+    detachEditor(state);
   });
 
   window.loadURL(APP_INDEX_URL);

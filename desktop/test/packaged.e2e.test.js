@@ -28,6 +28,64 @@ async function launchPackaged(args, userDataDir) {
   return { app, page, launchStart: t0 };
 }
 
+test('packaged editor previews drafts, guards navigation, and protects an external write', { timeout: 65_000 }, async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-edit-e2e-'));
+  const file = path.join(tmp, 'start.md');
+  const other = path.join(tmp, 'other.md');
+  const copy = path.join(tmp, 'copy.md');
+  const original = '\uFEFF# Original\r\n\r\n[Next](other.md)\r\n';
+  fs.writeFileSync(file, original);
+  fs.writeFileSync(other, '# Other');
+  let app;
+  try {
+    const launched = await launchPackaged([file], path.join(tmp, 'profile'));
+    app = launched.app;
+    const { page } = launched;
+    await page.locator('#content h1').waitFor();
+    await app.evaluate(({ dialog }, destination) => {
+      globalThis.editorPromptCount = 0;
+      globalThis.editorPromptAnswer = 2;
+      dialog.showMessageBox = async () => {
+        globalThis.editorPromptCount++;
+        return { response: globalThis.editorPromptAnswer };
+      };
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: destination });
+    }, copy);
+    await page.locator('#edit').click();
+    const editor = page.locator('#markdown-source');
+    await editor.waitFor();
+    await editor.fill('# Draft\n\n[Next](other.md)\n');
+    await page.getByRole('button', { name: 'Live preview', exact: true }).click();
+    await page.locator('#content h1', { hasText: 'Draft' }).waitFor();
+    assert.equal(fs.readFileSync(file, 'utf8'), original);
+    await page.locator('#content a', { hasText: 'Next' }).click();
+    await app.evaluate(async () => {
+      for (let i = 0; i < 100 && globalThis.editorPromptCount === 0; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      if (globalThis.editorPromptCount !== 1) throw new Error('Missing dirty-navigation prompt');
+    });
+    await page.locator('#editor-pane:not([inert])').waitFor();
+    assert.match(await editor.inputValue(), /Draft/);
+    await editor.press('Control+s');
+    await page.getByText('Markdown saved.', { exact: true }).waitFor();
+    assert.equal(fs.readFileSync(file, 'utf8'), original.replace('Original', 'Draft'));
+
+    await editor.fill('# Unsaved\n\n[Next](other.md)\n');
+    await page.locator('#content h1', { hasText: 'Unsaved' }).waitFor();
+    fs.writeFileSync(file, '# External\n');
+    await page.getByText('The file changed on disk. Save a copy to keep your draft.', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Save As', exact: true }).click();
+    await page.locator('#content h1', { hasText: 'Unsaved' }).waitFor();
+    await page.waitForFunction(() => document.querySelector('#editor-pane').hidden);
+    assert.equal(fs.readFileSync(file, 'utf8'), '# External\n');
+    assert.equal(fs.readFileSync(copy, 'utf8'), original.replace('Original', 'Unsaved'));
+  } finally {
+    await app?.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('packaged Windows app launches empty state, enforces strict security sandbox, and renders full bilingual Markdown offline', { timeout: 120_000 }, async (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-desktop-e2e-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

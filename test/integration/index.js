@@ -261,10 +261,28 @@ async function run() {
 
     await vscode.commands.executeCommand('mdReaderRtl.openViewer', file);
     const reopened = await findWebview(browser, 'راهنمای استقرار');
+    const visualDocument = await vscode.workspace.openTextDocument(file);
+    const oldHeading = visualDocument.lineAt(0).text;
+    const marker = 'تغییر بصری';
+    await reopened.locator('#visual-mode').click();
+    await reopened.locator('#markdown-visual .visual-block h1').first().click();
+    const editable = reopened.locator('.ProseMirror');
+    await editable.waitFor();
+    await editable.press('Control+a');
+    await editable.press('Backspace');
+    await editable.pressSequentially(marker);
+    await until(() => visualDocument.getText().includes(marker), 'visual text reaches native TextDocument');
+    assert.ok(visualDocument.isDirty, 'the native document owns the unsaved edit');
+    await reopened.locator('#read-mode').click();
+    await reopened.locator('#content').getByText(marker, { exact: true }).waitFor();
     await reopened.getByRole('button', { name: 'Edit Source' }).click();
     await until(() => sourceBesideReader(file), 'source tab beside the reader');
     await sleep(350);
     assert.ok(sourceBesideReader(file), 'Edit Source keeps a text tab open beside the viewer');
+    const restore = new vscode.WorkspaceEdit();
+    restore.replace(file, visualDocument.lineAt(0).range, oldHeading);
+    assert.ok(await vscode.workspace.applyEdit(restore));
+    assert.ok(await visualDocument.save());
     await closeTabs();
     // Let VS Code's close/reopen event window settle before performing a separate open.
     await sleep(350);

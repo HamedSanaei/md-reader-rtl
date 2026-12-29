@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { VERSION, checksum, releasePlan } = require('./release-assets');
+const LATEST_INSTALLER = 'MdReaderRTL-latest-win-x64-setup.exe';
 
 function installerName(version) {
   assert.match(version, VERSION, `Invalid release version: ${version}`);
@@ -18,25 +19,48 @@ function assertPeExecutable(bytes, label) {
   assert.ok(bytes.length > 2 && bytes[0] === 0x4d && bytes[1] === 0x5a, label);
 }
 
-function prepareInstallerAsset(source, directory, version) {
+function installerNames(version) {
   const name = installerName(version);
+  return releasePlan(version).prerelease ? [name] : [name, LATEST_INSTALLER];
+}
+
+function installerFiles(names) {
+  return names.flatMap((name) => [name, name + '.sha256']);
+}
+
+function prepareInstallerAsset(source, directory, version) {
+  const names = installerNames(version);
   const bytes = fs.readFileSync(source);
   assertPeExecutable(bytes, 'The Windows installer must be a non-empty PE executable');
   fs.mkdirSync(directory, { recursive: true });
-  const output = path.join(directory, name);
-  fs.writeFileSync(output, bytes, { flag: 'wx' });
-  fs.writeFileSync(output + '.sha256', checksum(bytes, name), { flag: 'wx' });
-  return name;
+  for (const name of names) {
+    const output = path.join(directory, name);
+    fs.writeFileSync(output, bytes, { flag: 'wx' });
+    fs.writeFileSync(output + '.sha256', checksum(bytes, name), { flag: 'wx' });
+  }
+  return names[0];
 }
 
-function verifyInstallerAsset(directory, version) {
-  const name = installerName(version);
-  assert.deepEqual(fs.readdirSync(directory).sort(), [name, name + '.sha256'].sort(), 'Unexpected desktop installer assets');
+function checkedInstaller(directory, name) {
   const file = path.join(directory, name);
   const bytes = fs.readFileSync(file);
   assertPeExecutable(bytes, `Invalid Windows installer binary: ${name}`);
   assert.equal(fs.readFileSync(file + '.sha256', 'utf8'), checksum(bytes, name), `Invalid checksum for ${name}`);
+  return bytes;
+}
+
+function verifyInstallers(directory, [name, alias]) {
+  const bytes = checkedInstaller(directory, name);
+  if (alias) {
+    assert.ok(bytes.equals(checkedInstaller(directory, alias)), 'The latest installer differs from the versioned installer');
+  }
   return { name, bytes: bytes.length };
+}
+
+function verifyInstallerAsset(directory, version) {
+  const names = installerNames(version);
+  assert.deepEqual(fs.readdirSync(directory).sort(), installerFiles(names).sort(), 'Unexpected desktop installer assets');
+  return verifyInstallers(directory, names);
 }
 
 function prepareAppxArtifact(source, directory, version) {
@@ -62,8 +86,8 @@ function verifyAppxArtifact(directory, version) {
 
 function verifyCombinedRelease(directory, version) {
   const { prerelease, packages: vsixNames } = releasePlan(version);
-  const exeName = installerName(version);
-  const expected = [...vsixNames, exeName].flatMap((name) => [name, name + '.sha256']).sort();
+  const exeNames = installerNames(version);
+  const expected = [...vsixNames.flatMap((name) => [name, name + '.sha256']), ...installerFiles(exeNames)].sort();
   assert.deepEqual(fs.readdirSync(directory).sort(), expected, 'Unexpected or incomplete combined release assets');
 
   let firstVsix = null;
@@ -76,12 +100,8 @@ function verifyCombinedRelease(directory, version) {
     firstVsix = bytes;
   }
 
-  const exeFile = path.join(directory, exeName);
-  const exeBytes = fs.readFileSync(exeFile);
-  assertPeExecutable(exeBytes, `Invalid installer: ${exeName}`);
-  assert.equal(fs.readFileSync(exeFile + '.sha256', 'utf8'), checksum(exeBytes, exeName), `Invalid checksum for ${exeName}`);
-
-  return { prerelease, vsixNames, exeName };
+  verifyInstallers(directory, exeNames);
+  return { prerelease, vsixNames, exeName: exeNames[0] };
 }
 
 if (require.main === module) {
