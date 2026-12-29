@@ -5,7 +5,7 @@ const taskLists = require('markdown-it-task-lists');
 const direction = require('./direction');
 const math = require('./math');
 const extendedMarkdown = require('./extended-markdown');
-const { classifyLink, isRasterPath, MODES } = require('./policy');
+const { classifyLink, isRasterPath, isMarkdown, splitLink, MODES } = require('./policy');
 
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
 const LABEL_TEXT = new Set(['text', 'code_inline', 'math_inline']);
@@ -72,8 +72,9 @@ md.renderer.rules.image = (tokens, i, options, env, renderer) => {
   const description = inlineText(token.children);
   const src = isRasterPath(source) && (env.resolveImage ? env.resolveImage(source) : source);
   if (!src) {
-    const label = md.utils.escapeHtml(description ? `Image unavailable: ${description}` : 'Image unavailable');
-    return `<span class="missing-image" role="img" aria-label="${label}">${label}</span>`;
+    const prefix = env.messages?.unavailableImage || 'Image unavailable';
+    const label = md.utils.escapeHtml(description ? prefix + ': ' + description : prefix);
+    return `<span class="missing-image" data-image-alt="${md.utils.escapeHtml(description)}" role="img" aria-label="${label}">${label}</span>`;
   }
   token.attrSet('alt', description);
   token.attrSet('src', src);
@@ -89,10 +90,10 @@ function render(text, options = {}) {
   const fm = FRONTMATTER.exec(source);
   if (fm) {
     source = source.slice(fm[0].length);
-    prefix = `<details class="frontmatter" dir="ltr"><summary>Frontmatter</summary><pre><code>${md.utils.escapeHtml(fm[1])}</code></pre></details>`;
+    prefix = `<details class="frontmatter" dir="ltr"><summary data-text="frontmatter">${md.utils.escapeHtml(options.messages?.frontmatter || 'Frontmatter')}</summary><pre><code>${md.utils.escapeHtml(fm[1])}</code></pre></details>`;
   }
 
-  const env = { mode, resolveImage: options.resolveImage, links: new Set() };
+  const env = { mode, messages: options.messages, resolveImage: options.resolveImage, links: new Set() };
   const html = md.render(source, env);
   return {
     html: prefix + html,
@@ -102,4 +103,23 @@ function render(text, options = {}) {
   };
 }
 
-module.exports = { render, slugify };
+// Tokenize only on tree expansion; nested link labels are plain text, never HTML.
+function markdownLinks(text) {
+  const body = text.replace(/^\uFEFF/, '').replace(FRONTMATTER, '');
+  const result = [];
+  for (const token of md.parse(body, { mode: 'auto' })) {
+    const children = token.children || [];
+    for (let i = 0; i < children.length; i++) {
+      if (children[i].type !== 'link_open') continue;
+      const href = children[i].attrGet('href');
+      if (classifyLink(href) !== 'relative' || !isMarkdown(splitLink(href).file)) continue;
+      const start = i + 1;
+      while (i + 1 < children.length && children[i + 1].type !== 'link_close') i++;
+      result.push({ href, label: inlineText(children.slice(start, i + 1)).slice(0, 250) });
+      if (result.length >= 900) return result;
+    }
+  }
+  return result;
+}
+
+module.exports = { render, slugify, markdownLinks };

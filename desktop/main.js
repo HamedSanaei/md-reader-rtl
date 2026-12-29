@@ -19,6 +19,8 @@ const {
 
 const { classifyLink, splitLink } = require('../src/policy');
 const { localPaths } = require('../src/resources');
+const { localization, languagePayload } = require('../src/i18n');
+const { FileNavigation, canonicalRoot, readLinkSource } = require('../src/file-navigation');
 const { FONT_SIZE } = require('../src/settings');
 const { shell: renderShellHtml } = require('../src/shell');
 const { printPage } = require('../src/print');
@@ -71,6 +73,19 @@ const printSnapshots = new Map();
 let configStore;
 let nextWindowId = 1;
 
+function desktopLocale() {
+  return localization(configStore?.data.language, app.getPreferredSystemLanguages()[0] || app.getLocale());
+}
+
+function status(state, key) {
+  send(state, { type: 'status', value: desktopLocale().t(key) });
+}
+
+function settingsFor(file) {
+  const settings = configStore.settingsFor(file);
+  return { ...settings, ui: languagePayload(settings.language, app.getPreferredSystemLanguages()[0] || app.getLocale()) };
+}
+
 function systemTheme() {
   return nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
 }
@@ -122,6 +137,7 @@ function registerProtocol() {
           nonce,
           csp: desktopCsp(nonce),
           host: 'desktop',
+          ui: desktopLocale(),
         });
         return new Response(html, {
           status: 200,
@@ -188,14 +204,14 @@ function hardenSession() {
     const suggested = item.getFilename().replace(/[^A-Za-z0-9._-]/g, '_') || 'diagram.svg';
     const fileName = suggested.endsWith('.svg') ? suggested : `${suggested}.svg`;
     item.setSaveDialogOptions({
-      title: 'Save Mermaid SVG',
+      title: desktopLocale().t('saveMermaid'),
       defaultPath: fileName,
-      filters: [{ name: 'SVG Image', extensions: ['svg'] }],
+      filters: [{ name: desktopLocale().t('saveSvg'), extensions: ['svg'] }],
     });
     if (win) {
       item.once('done', (_e, downloadState) => {
         if (downloadState === 'completed' && !win.isDestroyed()) {
-          win.webContents.send('md-reader:message', { type: 'status', value: 'Saved SVG diagram.' });
+          win.webContents.send('md-reader:message', { type: 'status', value: desktopLocale().t('svgSaved') });
         }
       });
     }
@@ -212,7 +228,7 @@ function safeSavePreference(state, updateFn) {
   try {
     updateFn();
   } catch {
-    send(state, { type: 'status', value: 'Applied setting for this session, but could not save preferences to disk.' });
+    status(state, 'saveFailed');
   }
 }
 
@@ -232,6 +248,7 @@ function watchDocument(state, filePath) {
       clearTimeout(state.watchTimer);
       state.watchTimer = setTimeout(() => {
         if (state.filePath === filePath && !state.window.isDestroyed()) {
+          state.files?.documentChanged(filePath);
           renderFile(state, filePath, { preserveAnchor: true });
         }
       }, WATCH_DEBOUNCE_MS);
@@ -245,26 +262,27 @@ function watchDocument(state, filePath) {
 function renderFile(state, filePath, options = {}) {
   const canonical = validateLocalMarkdownFile(filePath);
   if (!canonical) {
-    send(state, { type: 'status', value: 'Could not open this file. Select a local .md or .markdown file.' });
+    status(state, 'openInvalid');
     return false;
   }
   let text;
   try {
     text = fs.readFileSync(canonical, 'utf8');
   } catch {
-    send(state, { type: 'status', value: 'Could not read the selected Markdown file.' });
+    status(state, 'readFailed');
     return false;
   }
 
   const directory = path.dirname(canonical);
   const resolve = localPaths(directory);
-  const settings = configStore.settingsFor(canonical);
+  const settings = settingsFor(canonical);
   const imageTokens = new Map();
   const resolvedImages = new Map();
   const { render } = loadRenderer();
 
   const rendered = render(text, {
     mode: settings.mode,
+    messages: settings.ui.messages,
     resolveImage: (source) => {
       if (!resolvedImages.has(source)) {
         const localFile = resolve(source, true);
@@ -280,6 +298,12 @@ function renderFile(state, filePath, options = {}) {
     },
   });
 
+  if (!state.files || options.newRoot) {
+    const root = canonicalRoot(directory);
+    state.files = new FileNavigation(root, readLinkSource, (source) => loadRenderer().markdownLinks(source), path.dirname);
+  }
+  if (options.historyIndex !== undefined) state.files.index = options.historyIndex;
+  else if (!options.preserveAnchor) state.files.record(canonical, options.anchor);
   state.filePath = canonical;
   state.resolve = resolve;
   state.imageTokens = imageTokens;
@@ -300,6 +324,7 @@ function renderFile(state, filePath, options = {}) {
     headings: rendered.headings,
     revision: state.revision,
     anchor: options.anchor,
+    fileNavigationOpen: Boolean(state.files.visible),
     systemTheme: systemTheme(),
     ...settings,
   });
@@ -307,7 +332,7 @@ function renderFile(state, filePath, options = {}) {
 }
 
 function sendSettingsUpdate(state) {
-  const settings = configStore.settingsFor(state.filePath);
+  const settings = settingsFor(state.filePath);
   state.lastSettings = settings;
   if (!state.filePath) {
     send(state, { type: 'empty', systemTheme: systemTheme(), ...settings });
@@ -322,14 +347,14 @@ async function openFileDialog(state) {
   if (!state || state.window.isDestroyed()) return;
   try {
     const result = await dialog.showOpenDialog(state.window, {
-      title: 'Open Markdown File',
+      title: desktopLocale().t('openFile'),
       properties: ['openFile'],
-      filters: [{ name: 'Markdown Files', extensions: ['md', 'markdown'] }],
+      filters: [{ name: desktopLocale().t('markdownFiles'), extensions: ['md', 'markdown'] }],
     });
     if (state.window.isDestroyed() || result.canceled || !result.filePaths.length) return;
-    renderFile(state, result.filePaths[0]);
+    renderFile(state, result.filePaths[0], { newRoot: true });
   } catch {
-    send(state, { type: 'status', value: 'Could not open file picker.' });
+    status(state, 'pickerFailed');
   }
 }
 
@@ -346,14 +371,14 @@ function openExternalEditor(state) {
       windowsHide: false,
     });
     child.once('error', () => {
-      send(state, { type: 'status', value: 'Could not open Notepad for this file.' });
+      status(state, 'notepadFailed');
     });
     child.once('spawn', () => {
       child.unref();
-      send(state, { type: 'status', value: 'Opened source in Notepad.' });
+      status(state, 'notepadOpened');
     });
   } catch {
-    send(state, { type: 'status', value: 'Could not open Notepad for this file.' });
+    status(state, 'notepadFailed');
   }
 }
 
@@ -403,11 +428,11 @@ async function loadAndWaitForPrintReady(printWin, url, timeoutMs = PRINT_READY_T
 async function exportDocument(state, mode, message) {
   if (!state || state.window.isDestroyed()) return;
   if (state.exporting) {
-    send(state, { type: 'status', value: 'A print or PDF export is already in progress.' });
+    status(state, 'exportBusy');
     return;
   }
   if (!state.filePath || !state.lastRendered || !state.lastSettings || message.revision !== state.revision) {
-    send(state, { type: 'status', value: 'Document changed, try again.' });
+    status(state, 'changed');
     return;
   }
 
@@ -438,13 +463,13 @@ async function exportDocument(state, mode, message) {
     if (mode === 'pdf') {
       const base = path.basename(snapshot.filePath, path.extname(snapshot.filePath));
       const picked = await dialog.showSaveDialog(state.window, {
-        title: 'Save as PDF',
+        title: desktopLocale().t('saveAsPdf'),
         defaultPath: path.join(path.dirname(snapshot.filePath), `${base}.pdf`),
-        filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
+        filters: [{ name: desktopLocale().t('saveAsPdf'), extensions: ['pdf'] }],
       });
       if (ownerClosed || state.window.isDestroyed() || picked.canceled || !picked.filePath) return;
       if (state.revision !== snapshot.revision || state.filePath !== snapshot.filePath) {
-        send(state, { type: 'status', value: 'Document changed, try again.' });
+        status(state, 'changed');
         return;
       }
       pdfTarget = picked.filePath;
@@ -493,7 +518,7 @@ async function exportDocument(state, mode, message) {
 
     if (mode === 'pdf') {
       if (state.revision !== snapshot.revision || state.filePath !== snapshot.filePath) {
-        send(state, { type: 'status', value: 'Document changed, try again.' });
+        status(state, 'changed');
         return;
       }
       const pdfBytes = await printWin.webContents.printToPDF({
@@ -502,11 +527,14 @@ async function exportDocument(state, mode, message) {
       });
       if (ownerClosed || state.window.isDestroyed()) return;
       if (state.revision !== snapshot.revision || state.filePath !== snapshot.filePath) {
-        send(state, { type: 'status', value: 'Document changed, try again.' });
+        status(state, 'changed');
         return;
       }
       await fs.promises.writeFile(pdfTarget, pdfBytes);
-      send(state, { type: 'status', value: `Saved PDF to ${path.basename(pdfTarget)}.` });
+      const ui = desktopLocale();
+      const name = path.basename(pdfTarget);
+      const label = ui.dir === 'rtl' ? '\u2068' + name + '\u2069' : name;
+      send(state, { type: 'status', value: ui.t('pdfSaved').replace('{name}', () => label) });
     } else {
       await new Promise((resolve, reject) => {
         let settled = false;
@@ -527,7 +555,7 @@ async function exportDocument(state, mode, message) {
     }
   } catch {
     if (!ownerClosed && !state.window.isDestroyed()) {
-      send(state, { type: 'status', value: mode === 'pdf' ? 'Could not save PDF.' : 'Could not print document.' });
+      status(state, mode === 'pdf' ? 'savePdfFailed' : 'printFailed');
     }
   } finally {
     if (!state.window.isDestroyed()) state.window.removeListener('closed', onOwnerClosed);
@@ -544,21 +572,44 @@ async function handleLink(state, href) {
     try {
       await electronShell.openExternal(href);
     } catch {
-      send(state, { type: 'status', value: 'Could not open external link.' });
+      status(state, 'externalFailed');
     }
     return;
   }
   if (kind !== 'relative' || !state.resolve) return;
   const target = state.resolve(href);
   if (!target) {
-    send(state, { type: 'status', value: 'Linked file is unavailable inside this document folder.' });
+    status(state, 'linkedMissing');
     return;
   }
   if (MARKDOWN_FILE.test(target)) {
     const { fragment } = splitLink(href);
     renderFile(state, target, { anchor: fragment || undefined });
   } else {
-    send(state, { type: 'status', value: 'Only local Markdown files can be opened from relative links.' });
+    status(state, 'markdownOnly');
+  }
+}
+
+async function handleFileTree(state, { action, mode, id, request }) {
+  const files = state.files;
+  if (!files) return send(state, { type: 'fileTree', request });
+  if (action === 'hide') { files.visible = false; return; }
+  files.visible = true;
+  const entry = action === 'open' ? files.open(mode, id) :
+    action === 'back' || action === 'forward' ? files.step(action === 'back' ? -1 : 1) : undefined;
+  if (entry) renderFile(state, entry.file, { anchor: entry.fragment, historyIndex: entry.index });
+  const tree = await files.list(mode, action, id);
+  if (files === state.files) send(state, { type: 'fileTree', request, ...tree });
+}
+
+async function chooseTreeFolder(state) {
+  if (!state.files) return;
+  const result = await dialog.showOpenDialog(state.window, {
+    title: desktopLocale().t('openFolder'),
+    properties: ['openDirectory'],
+  });
+  if (!result.canceled && result.filePaths.length && state.files.choose(result.filePaths[0])) {
+    send(state, { type: 'refreshFiles' });
   }
 }
 
@@ -586,13 +637,24 @@ function registerIpc() {
             state.pendingFile = null;
             renderFile(state, initial);
           } else if (state.filePath) {
-            renderFile(state, state.filePath);
+            renderFile(state, state.filePath, { preserveAnchor: true });
           } else {
             sendSettingsUpdate(state);
           }
           break;
         case 'openFile':
           await openFileDialog(state);
+          break;
+        case 'setPreferences':
+          safeSavePreference(state, () => configStore.setPreferences(message.value));
+          if (Object.hasOwn(message.value, 'language')) buildMenu();
+          for (const entry of windows.values()) sendSettingsUpdate(entry);
+          break;
+        case 'fileTree':
+          await handleFileTree(state, message);
+          break;
+        case 'chooseTreeFolder':
+          await chooseTreeFolder(state);
           break;
         case 'setMode':
           if (state.filePath) {
@@ -616,10 +678,10 @@ function registerIpc() {
           break;
         case 'copyCode':
           clipboard.writeText(message.value);
-          send(state, { type: 'status', value: 'Code copied.' });
+          status(state, 'codeCopied');
           break;
         case 'copied':
-          send(state, { type: 'status', value: 'Copied with formatting.' });
+          status(state, 'copied');
           break;
         case 'print':
           await exportDocument(state, 'print', message);
@@ -629,7 +691,8 @@ function registerIpc() {
           break;
       }
     } catch {
-      send(state, { type: 'status', value: 'Could not complete this action.' });
+      if (message.type === 'fileTree') send(state, { type: 'fileTree', request: message.request });
+      status(state, 'actionFailed');
     }
   });
 
@@ -638,9 +701,9 @@ function registerIpc() {
     const state = stateForSender(event.sender);
     if (!state) return;
     try {
-      renderFile(state, filePath);
+      renderFile(state, filePath, { newRoot: true });
     } catch {
-      send(state, { type: 'status', value: 'Could not open dropped file.' });
+      status(state, 'openInvalid');
     }
   });
 }
@@ -659,25 +722,25 @@ function buildMenu() {
   };
   const template = [
     {
-      label: '&File',
+      label: desktopLocale().t('file'),
       submenu: [
         {
-          label: '&Open Markdown File…',
+          label: desktopLocale().t('openFile'),
           accelerator: 'CmdOrCtrl+O',
           click: () => { const st = activeState(); if (st) openFileDialog(st).catch(() => {}); },
         },
         {
-          label: '&New Window',
+          label: desktopLocale().t('newWindow'),
           accelerator: 'CmdOrCtrl+N',
           click: () => createWindow(null),
         },
         { type: 'separator' },
         {
-          label: '&Edit Source in Notepad',
+          label: desktopLocale().t('editNotepad'),
           click: () => { const st = activeState(); if (st) openExternalEditor(st); },
         },
         {
-          label: '&Reveal in File Explorer',
+          label: desktopLocale().t('reveal'),
           click: () => {
             const st = activeState();
             if (st?.filePath) {
@@ -687,7 +750,7 @@ function buildMenu() {
         },
         { type: 'separator' },
         {
-          label: '&Print…',
+          label: desktopLocale().t('print'),
           accelerator: 'CmdOrCtrl+P',
           click: () => {
             const st = activeState();
@@ -695,7 +758,7 @@ function buildMenu() {
           },
         },
         {
-          label: 'Save as &PDF…',
+          label: desktopLocale().t('saveAsPdf'),
           accelerator: 'CmdOrCtrl+Shift+P',
           click: () => {
             const st = activeState();
@@ -703,56 +766,61 @@ function buildMenu() {
           },
         },
         { type: 'separator' },
-        { role: 'quit', label: 'E&xit' },
+        { role: 'quit', label: desktopLocale().t('exit') },
       ],
     },
     {
-      label: '&Edit',
+      label: desktopLocale().t('editMenu'),
       submenu: [
-        { role: 'copy' },
-        { role: 'selectAll' },
+        { role: 'copy', label: desktopLocale().t('copy') },
+        { role: 'selectAll', label: desktopLocale().t('selectAll') },
       ],
     },
     {
-      label: '&View',
+      label: desktopLocale().t('view'),
       submenu: [
         {
-          label: 'Larger Text',
+          label: desktopLocale().t('settings'),
+          click: () => activeState()?.window.webContents.send('md-reader:message', { type: 'showSettings' }),
+        },
+        { type: 'separator' },
+        {
+          label: desktopLocale().t('larger'),
           accelerator: 'CmdOrCtrl+=',
           click: () => applyAll(() => configStore.setFontSize(configStore.data.fontSize + 1)),
         },
         {
-          label: 'Smaller Text',
+          label: desktopLocale().t('smaller'),
           accelerator: 'CmdOrCtrl+-',
           click: () => applyAll(() => configStore.setFontSize(configStore.data.fontSize - 1)),
         },
         {
-          label: 'Reset Text Size',
+          label: desktopLocale().t('resetSize'),
           accelerator: 'CmdOrCtrl+0',
           click: () => applyAll(() => configStore.setFontSize(FONT_SIZE)),
         },
         { type: 'separator' },
         {
-          label: 'Appearance',
+          label: desktopLocale().t('appearance'),
           submenu: ['auto', 'light', 'dark'].map((value) => ({
-            label: value === 'auto' ? 'System theme' : value[0].toUpperCase() + value.slice(1),
+            label: desktopLocale().t(value === 'auto' ? 'systemTheme' : value),
             click: () => applyAll(() => configStore.setAppearance(value)),
           })),
         },
       ],
     },
     {
-      label: '&Help',
+      label: desktopLocale().t('help'),
       submenu: [
         {
-          label: 'About Md Reader RTL',
+          label: desktopLocale().t('about'),
           click: () => {
             const focused = BrowserWindow.getFocusedWindow();
             dialog.showMessageBox(focused || undefined, {
               type: 'info',
-              title: 'About Md Reader RTL',
+              title: desktopLocale().t('about'),
               message: `Md Reader RTL ${app.getVersion()}`,
-              detail: 'Offline Markdown reader for Persian, Arabic, and mixed RTL/LTR technical documents.\n\nMIT License. Independent derivative of HiTLandco/hit-mdviewer. Includes Vazirmatn (SIL OFL 1.1).',
+              detail: desktopLocale().t('aboutDetail'),
             }).catch(() => {});
           },
         },
@@ -823,7 +891,7 @@ if (!singleLock) {
     const existing = [...windows.values()][0];
     if (filePath) {
       if (existing && !existing.filePath) {
-        if (existing.ready) renderFile(existing, filePath);
+        if (existing.ready) renderFile(existing, filePath, { newRoot: true });
         else existing.pendingFile = filePath;
         if (existing.window.isMinimized()) existing.window.restore();
         existing.window.focus();

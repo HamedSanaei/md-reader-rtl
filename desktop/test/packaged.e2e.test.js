@@ -151,6 +151,38 @@ test('packaged Windows app launches empty state, enforces strict security sandbo
     docStartupMs = performance.now() - docRun.launchStart;
     assert.equal(await docRun.page.locator('#content').getAttribute('dir'), 'rtl');
 
+    const view = docRun.page;
+    await view.locator('#files-toggle').click();
+    await view.locator('#files-list button[data-action="open"]').filter({ hasText: 'رفتن به بخش هدف' }).click();
+    await view.locator('#content h1').filter({ hasText: 'سند دوم' }).waitFor();
+    await view.locator('#files-list [aria-current="page"]').waitFor();
+    await view.locator('#files-back').click();
+    await view.locator('#content h1').filter({ hasText: 'راهنمای استقرار' }).waitFor();
+    await view.locator('#files-panel [data-preference="fileNavigation"]').selectOption('folder');
+    await view.locator('#files-list button[data-action="open"]').filter({ hasText: 'صفحه دوم.md' }).waitFor();
+    await view.locator('#files-panel [data-preference="fileNavigation"]').selectOption('linked');
+    await view.locator('#files-toggle').click();
+    await view.locator('#settings-open').click();
+    const preferences = view.locator('#reader-settings');
+    await preferences.locator('[data-preference="language"]').selectOption('ar');
+    await view.locator('html[lang="ar"][dir="rtl"]').waitFor();
+    await preferences.locator('[data-preference="widthMode"]').selectOption('percentage');
+    await preferences.locator('input[type="number"][data-preference="widthPercent"]').fill('70');
+    await preferences.locator('input[type="number"][data-preference="widthPercent"]').press('Tab');
+    await view.waitForFunction(() => document.body.style.getPropertyValue('--document-width') === '70%');
+    await preferences.locator('[data-preference="fontPreset"]').selectOption('dastkhat');
+    await view.waitForFunction(() => document.body.style.getPropertyValue('--prose-font') === 'Dastkhat');
+    await view.evaluate(() => document.fonts.load('17px Dastkhat'));
+    let prefs = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8'));
+    assert.equal(prefs.widthPercent, 70);
+    assert.equal(prefs.fontPreset, 'dastkhat');
+    assert.equal(prefs.language, 'ar');
+    await preferences.locator('[data-reset="typography"]').click();
+    await preferences.locator('[data-reset="layout"]').click();
+    await preferences.locator('[data-reset="language"]').click();
+    await view.locator('html[lang="en"]').waitFor();
+    await preferences.locator('#settings-close').click();
+
     // Local image loads, remote image falls back safely.
     assert.ok(await docRun.page.getByAltText('تصویر محلی').evaluate((img) => img.decode().then(() => img.naturalWidth > 0)));
     assert.ok(await docRun.page.getByRole('img', { name: /تصویر بیرونی/ }).isVisible());
@@ -495,6 +527,11 @@ test('packaged Windows app launches empty state, enforces strict security sandbo
     await docRun.page.getByRole('link', { name: 'رفتن به بخش هدف' }).click();
     await docRun.page.locator('#content h1').filter({ hasText: 'سند دوم' }).waitFor({ state: 'visible', timeout: 15_000 });
     assert.deepEqual(pageErrors, []);
+    await docRun.page.locator('#settings-open').click();
+    await docRun.page.locator('#reader-settings [data-preference="widthMode"]').selectOption('full');
+    await docRun.page.waitForFunction(() => document.body.style.getPropertyValue('--document-width') === '100%');
+    await docRun.page.locator('#reader-settings [data-preference="fontPreset"]').selectOption('dastkhat');
+    await docRun.page.waitForFunction(() => document.body.style.getPropertyValue('--prose-font') === 'Dastkhat');
   } finally {
     await docRun.app.close();
   }
@@ -506,6 +543,8 @@ test('packaged Windows app launches empty state, enforces strict security sandbo
     assert.equal(await restartRun.page.locator('#fontValue').textContent(), '19');
     assert.equal(await restartRun.page.locator('body').getAttribute('data-appearance'), 'dark');
     assert.equal(await restartRun.page.locator('#content').getAttribute('dir'), 'ltr');
+    assert.equal(await restartRun.page.locator('body').evaluate((body) => body.style.getPropertyValue('--document-width')), '100%');
+    assert.equal(await restartRun.page.locator('body').evaluate((body) => body.style.getPropertyValue('--prose-font')), 'Dastkhat');
   } finally {
     await restartRun.app.close();
   }

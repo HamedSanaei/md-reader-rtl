@@ -90,7 +90,7 @@ module.exports = function math(md) {
       return `<${element} class="${className}" dir="ltr">${result}</${element}>`;
     } catch (error) {
       if (!(error instanceof katex.ParseError) && !(error instanceof RangeError)) throw error;
-      return `<${element} class="${className} math-error" dir="ltr" title="Invalid LaTeX"><code>${escape(content)}</code></${element}>`;
+      return `<${element} class="${className} math-error" dir="ltr" data-title="invalidMath" title="Invalid LaTeX"><code>${escape(content)}</code></${element}>`;
     }
   }
 

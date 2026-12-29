@@ -41,15 +41,15 @@ module.exports = function extendedMarkdown(md) {
   rules.footnote_anchor_name = (tokens, i) => `:${tokens[i].meta.id + 1}`;
   const footnoteBacklink = rules.footnote_anchor;
   rules.footnote_anchor = (...args) => footnoteBacklink(...args).replace('class="footnote-backref"',
-    'class="footnote-backref" aria-label="Back to footnote reference"');
+    'class="footnote-backref" aria-label="' + escape(args[3]?.messages?.backFootnote || 'Back to footnote reference') + '" data-label="backFootnote"');
 
   md.core.ruler.after('block', 'github_admonitions', addAdmonitions);
-  rules.admonition_title = (tokens, i) => `<p class="admonition-title"><strong>${escape(tokens[i].content)}</strong></p>\n`;
+  rules.admonition_title = (tokens, i, _options, env) => `<p class="admonition-title"><strong>${escape(env.messages?.[tokens[i].content.toLowerCase()] || tokens[i].content)}</strong></p>\n`;
 
-  rules.table_open = (tokens, i, options, _env, renderer) => {
+  rules.table_open = (tokens, i, options, env, renderer) => {
     const direction = tokens[i].attrGet('dir');
     const dir = direction ? ` dir="${direction}"` : '';
-    return `<div class="table-scroll" tabindex="0" role="region" aria-label="Markdown table"${dir}>${renderer.renderToken(tokens, i, options)}`;
+    return `<div class="table-scroll" tabindex="0" role="region" data-label="table" aria-label="${escape(env.messages?.table || 'Markdown table')}"${dir}>${renderer.renderToken(tokens, i, options)}`;
   };
   rules.table_close = () => '</table></div>\n';
   rules.th_open = rules.td_open = (tokens, i, options, _env, renderer) => {
@@ -63,23 +63,23 @@ module.exports = function extendedMarkdown(md) {
     return renderer.renderToken(tokens, i, options);
   };
 
-  function codeBlock(token, language = '') {
+  function codeBlock(token, language, env) {
     let code = escape(token.content);
     if (language && token.content.length <= MAX_HIGHLIGHT_SOURCE && highlight.getLanguage(language)) {
       code = highlight.highlight(token.content, { language, ignoreIllegals: true }).value;
     }
     const languageClass = language ? ` class="language-${escape(language)}"` : '';
-    return '<div class="code-block" dir="ltr"><button class="copy-code" type="button">Copy code</button>' +
-      `<pre tabindex="0" role="region" aria-label="Code block"><code${languageClass}>${code}</code></pre></div>\n`;
+    return `<div class="code-block" dir="ltr"><button class="copy-code" type="button" data-text="copyCode">${escape(env.messages?.copyCode || 'Copy code')}</button>` +
+      `<pre tabindex="0" role="region" data-label="codeBlock" aria-label="${escape(env.messages?.codeBlock || 'Code block')}"><code${languageClass}>${code}</code></pre></div>\n`;
   }
 
-  rules.fence = (tokens, i) => {
+  rules.fence = (tokens, i, _options, env) => {
     const token = tokens[i];
     const info = md.utils.unescapeAll(token.info).trim().toLowerCase();
     if (info === 'mermaid') {
       return `<figure class="diagram" dir="ltr"><pre class="diagram-source"><code>${escape(token.content)}</code></pre></figure>\n`;
     }
-    return codeBlock(token, info.split(/\s+/, 1)[0]);
+    return codeBlock(token, info.split(/\s+/, 1)[0], env);
   };
-  rules.code_block = (tokens, i) => codeBlock(tokens[i]);
+  rules.code_block = (tokens, i, _options, env) => codeBlock(tokens[i], '', env);
 };

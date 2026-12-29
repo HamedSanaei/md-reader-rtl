@@ -1,4 +1,6 @@
 'use strict';
+const { createHash } = require('node:crypto');
+const { languages } = require('../src/i18n');
 const esbuild = require('esbuild');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -37,6 +39,8 @@ function writeNotices(builds) {
     sections.push(`${name} ${version}${license ? ' — ' + license : ''}\n${notices.map((file) =>
       `\n${file}\n${fs.readFileSync(path.join(folder, file), 'utf8').trim()}`).join('\n')}`);
   }
+  sections.push('Dastkhat v1.220 — SIL OFL 1.1\nhttps://github.com/dastyar-io/dastkhat-font/releases/tag/v1.220\n\n' +
+    fs.readFileSync(path.join(root, 'media/fonts/Dastkhat-OFL.txt'), 'utf8').trim());
   fs.writeFileSync(path.join(dist, 'THIRD_PARTY_NOTICES.txt'), sections.join('\n\n--------------------------------------------------------------------\n\n') + '\n');
 }
 
@@ -48,6 +52,15 @@ async function build() {
   const fontDir = path.join(root, 'media', 'fonts');
   copy(path.join(vazirmatn, 'fonts', 'webfonts', 'Vazirmatn[wght].woff2'), path.join(fontDir, 'Vazirmatn-Variable.woff2'));
   copy(path.join(vazirmatn, 'OFL.txt'), path.join(fontDir, 'OFL.txt'));
+
+  const dastkhat = fs.readFileSync(path.join(fontDir, 'Dastkhat-Variable.woff2'));
+  if (createHash('sha256').update(dastkhat).digest('hex') !==
+      '832df40323eedc7f242fbd47e53962d5ad4501d64571b79caa0fde9f46bd05ff') {
+    throw new Error('Dastkhat v1.220 font checksum mismatch');
+  }
+  for (const locale of Object.keys(languages)) {
+    copy(path.join(root, 'src/locales', locale + '.json'), path.join(dist, 'locales', locale + '.json'));
+  }
 
   const katex = path.join(dependencies, 'katex', 'dist');
   const katexOutput = path.join(dist, 'katex');

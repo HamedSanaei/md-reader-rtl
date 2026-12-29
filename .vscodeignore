@@ -16,3 +16,5 @@
 !media/icon.png
 !media/fonts/**
 !media/screenshots/**
+!dist/locales/**
+!package.nls*.json

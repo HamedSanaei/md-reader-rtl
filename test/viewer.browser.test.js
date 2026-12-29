@@ -8,6 +8,8 @@ const { chromium } = require('playwright');
 const { AxeBuilder } = require('@axe-core/playwright');
 const { shell } = require('../src/shell');
 const { render } = require('../src/render');
+const { languagePayload } = require('../src/i18n');
+const { readerSettings } = require('../src/settings');
 
 const origin = 'http://127.0.0.1:34910';
 const nonce = 'fixture-script';
@@ -53,7 +55,7 @@ test('webview navigation, multilingual search, controls and accessible themes', 
     } else if ([css, js, navigation].includes(url.pathname)) {
       await route.fulfill({ contentType: url.pathname === css ? 'text/css' : 'text/javascript',
         body: await fs.readFile(path.join(media, url.pathname.slice(1))) });
-    } else if (url.pathname === '/fonts/Vazirmatn-Variable.woff2') {
+    } else if (['/fonts/Vazirmatn-Variable.woff2', '/fonts/Dastkhat-Variable.woff2'].includes(url.pathname)) {
       await route.fulfill({ contentType: 'font/woff2', body: await fs.readFile(path.join(media, url.pathname.slice(1))) });
     } else {
       await route.fulfill({ status: 404 });
@@ -132,5 +134,63 @@ test('webview navigation, multilingual search, controls and accessible themes', 
   await fillDocument(page, '# عنوان تازه\n\nPreview', 2);
   await page.getByRole('heading', { name: 'عنوان تازه' }).waitFor();
   assert.equal(await page.locator('#outline-list a').count(), 1);
+  await page.setViewportSize({ width: 1200, height: 720 });
+  await page.evaluate(() => document.body.classList.remove('vscode-high-contrast'));
+  await fillDocument(page, '# راهنمای مطالعه\n\nمتن فارسی در کنار Markdown و مسیر فایل.\n\n## نمونه\n\nRead the setup guide before running the project.', 3);
+  await page.locator('#content h1').filter({ hasText: 'راهنمای مطالعه' }).waitFor();
+  await applySettings(page, { ...readerSettings({ widthMode: 'percentage', widthPercent: 70, fontPreset: 'dastkhat', appearance: 'dark' }), ui: languagePayload('fa') });
+  await page.locator('html[lang="fa"][dir="rtl"]').waitFor();
+  await page.getByRole('button', { name: 'فایل‌ها', exact: true }).click();
+  await page.waitForFunction(() => window.posts.at(-1)?.type === 'fileTree');
+  await page.evaluate(() => window.postMessage({
+    type: 'fileTree', request: window.posts.at(-1).request, breadcrumb: 'پوشه/صفحه.md',
+    root: { id: '1', label: 'صفحه.md', active: true, children: [
+      { id: '2', label: 'دیگر', path: './nested/دیگر.md', expandable: true },
+    ] },
+  }));
+  await page.locator('#files-list [aria-current="page"]').waitFor();
+  const ratio = await page.locator('#content').evaluate((element) => {
+    const sidebar = document.getElementById('outline');
+    return element.getBoundingClientRect().width /
+      (element.parentElement.getBoundingClientRect().width - sidebar.getBoundingClientRect().width);
+  });
+  assert.ok(Math.abs(ratio - 0.7) < 0.015, 'percentage of reader pane after sidebar: ' + ratio);
+  assert.equal(await page.locator('#content').getAttribute('dir'), 'rtl');
+  await page.evaluate(() => document.fonts.ready);
+  assert.equal(await page.evaluate(() => [...document.fonts].find((font) => font.family === 'Dastkhat').status), 'loaded');
+  await page.getByRole('button', { name: 'تنظیمات', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const slider = dialog.getByRole('slider');
+  await slider.focus();
+  await slider.press('ArrowRight');
+  await page.waitForFunction(() => window.posts.at(-1)?.value?.widthPercent === 71);
+  await dialog.locator('[data-reset="layout"]').click();
+  assert.equal(await page.evaluate(() => window.posts.at(-1).value.widthMode), 'default');
+  const settingsScan = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  assert.deepEqual(settingsScan.violations.map(({ id }) => id), []);
+  await applySettings(page, {
+    ...readerSettings({ fontPreset: 'custom', fontFamily: 'Md Reader Fixture Font Does Not Exist' }),
+    ui: languagePayload('fa'),
+  });
+  await page.waitForFunction(() => document.getElementById('font-status').textContent.includes('پیدا نشد'));
+  assert.match(await page.locator('#content').evaluate((content) => getComputedStyle(content).fontFamily), /Vazirmatn/);
+  await applySettings(page, {
+    ...readerSettings({ widthMode: 'percentage', widthPercent: 70, fontPreset: 'dastkhat', appearance: 'dark' }),
+    ui: languagePayload('fa'),
+  });
+  await dialog.press('Escape');
+  const capture = process.env.MD_READER_V3_SCREENSHOTS;
+  if (capture) {
+    await fs.mkdir(capture, { recursive: true });
+    await page.screenshot({ path: path.join(capture, 'reader-fa.png') });
+  }
+  await applySettings(page, { ...readerSettings({ widthMode: 'full', appearance: 'light' }), ui: languagePayload('en') });
+  await page.locator('html[lang="en"][dir="ltr"]').waitFor();
+  await page.getByRole('button', { name: 'Files', exact: true }).click();
+  if (capture) {
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.screenshot({ path: path.join(capture, 'settings-en.png') });
+    await page.getByRole('dialog').press('Escape');
+  }
   assert.deepEqual(pageErrors, []);
 });

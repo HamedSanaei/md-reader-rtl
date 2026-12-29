@@ -160,7 +160,29 @@ async function run() {
 
     await frame.getByRole('link', { name: 'Linked section' }).click();
     const linked = await findWebview(browser, 'Second document');
-    await until(() => linked.locator('h2').evaluate((node) => node.getBoundingClientRect().top < innerHeight), 'cross-document heading anchor');
+    await until(() => linked.locator('#content h2').evaluate((node) => node.getBoundingClientRect().top < innerHeight), 'cross-document heading anchor');
+
+    await linked.locator('#files-toggle').click();
+    await linked.locator('#files-back').click();
+    const previous = await findWebview(browser, 'راهنمای استقرار');
+    await previous.locator('#files-panel button[data-action="open"]').filter({ hasText: 'Linked section' }).click();
+    const destination = await findWebview(browser, 'Second document');
+    await destination.locator('#files-list [aria-current="page"]').waitFor();
+    await destination.locator('#settings-open').click();
+    const dialog = destination.locator('#reader-settings');
+    await dialog.locator('[data-preference="language"]').selectOption('fa');
+    await destination.locator('html[lang="fa"][dir="rtl"]').waitFor();
+    assert.equal(await destination.locator('#content').getAttribute('dir'), 'ltr');
+    await dialog.locator('[data-preference="widthMode"]').selectOption('full');
+    await until(() => destination.locator('body').evaluate((body) => body.style.getPropertyValue('--document-width') === '100%'), 'full width setting');
+    await dialog.locator('[data-preference="fontPreset"]').selectOption('dastkhat');
+    await until(() => destination.locator('body').evaluate((body) => body.style.getPropertyValue('--prose-font') === 'Dastkhat'), 'offline font setting');
+    await destination.locator('#content').evaluate(() => document.fonts.load('17px Dastkhat'));
+    await dialog.locator('[data-reset="typography"]').click();
+    await dialog.locator('[data-reset="layout"]').click();
+    await dialog.locator('[data-reset="language"]').click();
+    await destination.locator('html[lang="en"]').waitFor();
+    await dialog.locator('#settings-close').click();
     await closeTabs();
 
     await vscode.commands.executeCommand('mdReaderRtl.openViewer', file);

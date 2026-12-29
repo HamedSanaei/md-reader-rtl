@@ -3,18 +3,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { APPEARANCES, MODES } = require('../../src/policy');
-const { FONT_SIZE, MAX_FONT, MIN_FONT, readerSettings } = require('../../src/settings');
+const { FONT_SIZE, MAX_FONT, MIN_FONT, readerSettings, validPreference, defaults: preferenceDefaults } = require('../../src/settings');
 
 const MAX_SAVED_MODES = 200;
 
 function defaults() {
   return {
-    appearance: 'auto',
-    fontSize: FONT_SIZE,
-    fontFamily: '',
-    codeFontFamily: '',
-    lineHeight: 1.85,
-    documentWidth: 940,
+    ...preferenceDefaults,
     modes: {},
   };
 }
@@ -22,14 +17,13 @@ function defaults() {
 function sanitizeStored(raw) {
   const base = defaults();
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
-  const normalized = readerSettings({
-    appearance: APPEARANCES.includes(raw.appearance) ? raw.appearance : 'auto',
-    fontSize: raw.fontSize,
-    fontFamily: raw.fontFamily,
-    codeFontFamily: raw.codeFontFamily,
-    lineHeight: raw.lineHeight,
-    documentWidth: raw.documentWidth,
-  }, 'auto', FONT_SIZE);
+  const normalized = readerSettings(raw, 'auto', FONT_SIZE);
+  for (const key of Object.keys(preferenceDefaults)) {
+    if (validPreference(key, raw[key])) base[key] = raw[key];
+  }
+  // Match previous clamping and font-name sanitization without replacing legacy selectors.
+  for (const key of ['fontSize', 'codeFontFamily', 'lineHeight', 'documentWidth']) base[key] = normalized[key];
+  base.fontFamily = normalized.customFontFamily;
   const modes = {};
   if (raw.modes && typeof raw.modes === 'object' && !Array.isArray(raw.modes)) {
     const entries = Object.entries(raw.modes)
@@ -38,12 +32,7 @@ function sanitizeStored(raw) {
     for (const [key, value] of entries) modes[key] = value;
   }
   return {
-    appearance: normalized.appearance,
-    fontSize: normalized.fontSize,
-    fontFamily: normalized.fontFamily,
-    codeFontFamily: normalized.codeFontFamily,
-    lineHeight: normalized.lineHeight,
-    documentWidth: normalized.documentWidth,
+    ...base,
     modes,
   };
 }
@@ -79,6 +68,13 @@ class DesktopConfigStore {
   settingsFor(filePath) {
     const savedMode = filePath ? this.data.modes[filePath] : 'auto';
     return readerSettings(this.data, savedMode, this.data.fontSize);
+  }
+
+  setPreferences(values) {
+    for (const [key, value] of Object.entries(values)) {
+      if (validPreference(key, value)) this.data[key] = value;
+    }
+    this.save();
   }
 
   setMode(filePath, mode) {
