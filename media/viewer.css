@@ -1,4 +1,12 @@
 @font-face {
+  font-family: Dastkhat;
+  src: url("./fonts/Dastkhat-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
   font-family: Vazirmatn;
   src: url(fonts/Vazirmatn-Variable.woff2) format('woff2');
   font-weight: 100 900;
@@ -111,6 +119,8 @@ body.system-dark[data-appearance="auto"]:not(.vscode-high-contrast, .vscode-high
 body.vscode-high-contrast, body.vscode-high-contrast-light {
   --line: var(--vscode-contrastBorder, var(--text));
   --muted: var(--text);
+  --chrome: var(--vscode-sideBar-background, var(--bg));
+  --surface: var(--vscode-textCodeBlock-background, var(--bg));
   --syntax-comment: var(--text);
   --syntax-keyword: var(--text);
   --syntax-literal: var(--text);
@@ -266,6 +276,7 @@ main#content {
   grid-column: 2;
   inline-size: 100%;
   max-inline-size: var(--document-width, 920px);
+  box-sizing: border-box;
   min-inline-size: 0;
   margin-inline: auto;
   padding: clamp(24px, 4vw, 52px) clamp(16px, 5vw, 56px) 90px;
@@ -442,7 +453,7 @@ main#content .diagram-export {
   @page { margin: 17mm 16mm; }
   :root { scroll-padding: 0; }
   body { background: white; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  #toolbar, #outline, #empty-state, .copy-code, .diagram-export, .diagram-feedback, .diagram-warning, .copy-buffer, .screen-reader-only {
+  #toolbar, #outline, #reader-settings, #empty-state, .copy-code, .diagram-export, .diagram-feedback, .diagram-warning, .copy-buffer, .screen-reader-only {
     display: none !important;
   }
   #reader-layout { display: block; }
@@ -459,3 +470,44 @@ main#content .diagram-export {
   main#content :is(tr,img,.math-display) { break-inside: avoid; }
   main#content :is(p,li) { widows: 2; orphans: 2; }
 }
+
+#reader-settings {
+  box-sizing: border-box;
+  inline-size: min(38rem, calc(100% - 24px));
+  max-block-size: 88vh;
+  overflow: auto;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+#reader-settings::backdrop { background: rgb(0 0 0 / 45%); }
+.settings-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.settings-header h2 { margin-block: 0 10px; font-size: 1.2em; }
+#reader-settings fieldset { display: grid; gap: 8px; min-inline-size: 0; margin-block: 10px; border: 1px solid var(--line); }
+#reader-settings legend { font-weight: 650; }
+#reader-settings label { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+#reader-settings :is(input, select) { box-sizing: border-box; max-inline-size: 100%; }
+#reader-settings button[data-reset] { justify-self: start; }
+#font-preview { font-family: var(--prose-font, Vazirmatn), Vazirmatn, system-ui, sans-serif; }
+#font-status { color: var(--muted); }
+#files-panel { padding-inline: 8px; overflow-wrap: anywhere; }
+#files-panel :is(select, button) { max-inline-size: 100%; height: auto; min-block-size: 28px; }
+.tree-controls { display: flex; gap: 5px; margin-block-end: 5px; }
+[dir="rtl"] .tree-controls > :is(#files-back,#files-forward) { transform: scaleX(-1); }
+#files-breadcrumb { color: var(--muted); unicode-bidi: isolate; font-size: .88em; }
+#files-list ul { list-style: none; padding-inline-start: 8px; margin-block: 4px; }
+#files-list > ul { padding-inline-start: 0; }
+.file-row { display: flex; align-items: start; gap: 3px; }
+.file-row > :last-child { flex: 1; min-inline-size: 0; text-align: start; overflow-wrap: anywhere; white-space: normal; }
+.file-row > [aria-current="page"] { background: var(--selected); color: var(--selected-text); }
+
+#files-list small { display: block; font-size: .85em; color: var(--muted); overflow-wrap: anywhere; }
+#files-list [aria-current="page"] small { color: inherit; }
+#files-list [dir="ltr"] { unicode-bidi: isolate; }
+
+html[lang="dv"] :is(#toolbar, #outline, #reader-settings, #empty-state) {
+  font-family: "MV Boli", "Noto Sans Thaana", system-ui, sans-serif;
+}
+
+#files-breadcrumb button { min-block-size: 22px; font-size: inherit; overflow-wrap: anywhere; }

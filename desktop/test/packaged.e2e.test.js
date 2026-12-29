@@ -151,6 +151,38 @@ test('packaged Windows app launches empty state, enforces strict security sandbo
     docStartupMs = performance.now() - docRun.launchStart;
     assert.equal(await docRun.page.locator('#content').getAttribute('dir'), 'rtl');
 
+    const view = docRun.page;
+    await view.locator('#files-toggle').click();
+    await view.locator('#files-list button[data-action="open"]').filter({ hasText: 'رفتن به بخش هدف' }).click();
+    await view.locator('#content h1').filter({ hasText: 'سند دوم' }).waitFor();
+    await view.locator('#files-list [aria-current="page"]').waitFor();
+    await view.locator('#files-back').click();
+    await view.locator('#content h1').filter({ hasText: 'راهنمای استقرار' }).waitFor();
+    await view.locator('#files-panel [data-preference="fileNavigation"]').selectOption('folder');
+    await view.locator('#files-list button[data-action="open"]').filter({ hasText: 'صفحه دوم.md' }).waitFor();
+    await view.locator('#files-panel [data-preference="fileNavigation"]').selectOption('linked');
+    await view.locator('#files-toggle').click();
+    await view.locator('#settings-open').click();
+    const preferences = view.locator('#reader-settings');
+    await preferences.locator('[data-preference="language"]').selectOption('ar');
+    await view.locator('html[lang="ar"][dir="rtl"]').waitFor();
+    await preferences.locator('[data-preference="widthMode"]').selectOption('percentage');
+    await preferences.locator('input[type="number"][data-preference="widthPercent"]').fill('70');
+    await preferences.locator('input[type="number"][data-preference="widthPercent"]').press('Tab');
+    await view.waitForFunction(() => document.body.style.getPropertyValue('--document-width') === '70%');
+    await preferences.locator('[data-preference="fontPreset"]').selectOption('dastkhat');
+    await view.waitForFunction(() => document.body.style.getPropertyValue('--prose-font') === 'Dastkhat');
+    await view.evaluate(() => document.fonts.load('17px Dastkhat'));
+    let prefs = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8'));
+    assert.equal(prefs.widthPercent, 70);
+    assert.equal(prefs.fontPreset, 'dastkhat');
+    assert.equal(prefs.language, 'ar');
+    await preferences.locator('[data-reset="typography"]').click();
+    await preferences.locator('[data-reset="layout"]').click();
+    await preferences.locator('[data-reset="language"]').click();
+    await view.locator('html[lang="en"]').waitFor();
+    await preferences.locator('#settings-close').click();
+
     // Local image loads, remote image falls back safely.
     assert.ok(await docRun.page.getByAltText('تصویر محلی').evaluate((img) => img.decode().then(() => img.naturalWidth > 0)));
     assert.ok(await docRun.page.getByRole('img', { name: /تصویر بیرونی/ }).isVisible());
@@ -495,6 +527,11 @@ test('packaged Windows app launches empty state, enforces strict security sandbo
     await docRun.page.getByRole('link', { name: 'رفتن به بخش هدف' }).click();
     await docRun.page.locator('#content h1').filter({ hasText: 'سند دوم' }).waitFor({ state: 'visible', timeout: 15_000 });
     assert.deepEqual(pageErrors, []);
+    await docRun.page.locator('#settings-open').click();
+    await docRun.page.locator('#reader-settings [data-preference="widthMode"]').selectOption('full');
+    await docRun.page.waitForFunction(() => document.body.style.getPropertyValue('--document-width') === '100%');
+    await docRun.page.locator('#reader-settings [data-preference="fontPreset"]').selectOption('dastkhat');
+    await docRun.page.waitForFunction(() => document.body.style.getPropertyValue('--prose-font') === 'Dastkhat');
   } finally {
     await docRun.app.close();
   }
@@ -506,6 +543,8 @@ test('packaged Windows app launches empty state, enforces strict security sandbo
     assert.equal(await restartRun.page.locator('#fontValue').textContent(), '19');
     assert.equal(await restartRun.page.locator('body').getAttribute('data-appearance'), 'dark');
     assert.equal(await restartRun.page.locator('#content').getAttribute('dir'), 'ltr');
+    assert.equal(await restartRun.page.locator('body').evaluate((body) => body.style.getPropertyValue('--document-width')), '100%');
+    assert.equal(await restartRun.page.locator('body').evaluate((body) => body.style.getPropertyValue('--prose-font')), 'Dastkhat');
   } finally {
     await restartRun.app.close();
   }
@@ -518,4 +557,150 @@ test('packaged Windows app launches empty state, enforces strict security sandbo
     installerMiB: installerBytes ? Number((installerBytes / 1024 / 1024).toFixed(2)) : null,
     ...memoryMetrics,
   }));
+});
+
+test('packaged desktop replaces file sessions and exports generated labels in the selected locale', { timeout: 65_000 }, async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-desktop-sessions-'));
+  const docs = {};
+  for (const name of ['Alpha', 'Beta', 'Gamma']) {
+    const dir = path.join(tmp, name);
+    fs.mkdirSync(dir);
+    const index = path.join(dir, 'README.md');
+    const child = path.join(dir, 'child.md');
+    const end = path.join(dir, 'end.md');
+    fs.writeFileSync(index, '---\nname: fixture\n---\n# ' + name +
+      '\n\n[Child of ' + name + '](child.md#heading)\n\n![marker](missing.png)\n\n> [!NOTE]\n> Keep <script>literal</script>.\n');
+    fs.writeFileSync(child, '# Child page ' + name + '\n\n## Heading\n\n[Old link](end.md)\n');
+    fs.writeFileSync(end, '# Leaf');
+    docs[name] = { index, child };
+  }
+  const { app, page } = await launchPackaged([docs.Alpha.index], path.join(tmp, 'profile'));
+  try {
+    await app.evaluate(({ ipcMain }) => {
+      globalThis.__treeActions = [];
+      ipcMain.on('md-reader:message', (_, message) => {
+        if (message.type === 'fileTree') globalThis.__treeActions.push(message);
+      });
+    });
+    const openFiles = () => page.locator('#files-toggle').click();
+    const fileButton = (name) => page.locator('#files-list button[data-action="open"]').filter({ hasText: name });
+    const expectDocument = (name) => page.locator('#content h1').getByText(name, { exact: true }).waitFor();
+    await expectDocument('Alpha');
+    await openFiles();
+    const disclosure = page.locator('#files-list button[aria-label="Expand Child of Alpha"]');
+    await disclosure.click();
+    await fileButton('Old link').waitFor();
+    fs.writeFileSync(docs.Alpha.child, '# Child page Alpha\n\n## Heading\n\n[Edited on disk](end.md)\n');
+    await disclosure.click();
+    await fileButton('Old link').waitFor({ state: 'detached' });
+    await disclosure.click();
+    await fileButton('Edited on disk').waitFor();
+    await page.locator('#files-refresh').click();
+    await disclosure.click();
+    await fileButton('Edited on disk').waitFor();
+    await fileButton('Child of Alpha').click();
+    await expectDocument('Child page Alpha');
+    const oldOpen = await app.evaluate(() => globalThis.__treeActions.findLast((message) => message.action === 'open'));
+    await page.locator('#files-back').click();
+    await expectDocument('Alpha');
+    await fileButton('Edited on disk').waitFor();
+    await page.locator('#files-forward').waitFor();
+
+    await app.evaluate(({ dialog }, target) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [target] });
+    }, docs.Beta.index);
+    await page.locator('#open-file').click();
+    await expectDocument('Beta');
+    await page.locator('#files-panel').waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('#files-list').textContent(), '');
+    assert.equal(await page.locator('#files-breadcrumb').textContent(), '');
+    await openFiles();
+    await fileButton('Child of Beta').waitFor();
+    assert.equal(await page.locator('#files-back').isDisabled(), true);
+    await page.evaluate((old) => {
+      window.MdReaderHost.postMessage(old);
+      window.MdReaderHost.postMessage({ ...old, action: 'expand' });
+    }, oldOpen);
+    await fileButton('Child of Beta').waitFor();
+    await expectDocument('Beta');
+
+    const shelf = path.join(path.dirname(docs.Beta.index), 'shelf');
+    fs.mkdirSync(shelf);
+    fs.writeFileSync(path.join(shelf, 'leaf.md'), '# Leaf on shelf');
+    const filesMode = page.locator('#files-panel select');
+    await filesMode.selectOption('folder');
+    const shelfButton = page.locator('#files-list button[data-action="expand"]').filter({ hasText: 'shelf' });
+    await shelfButton.click();
+    await fileButton('leaf.md').waitFor();
+    await filesMode.selectOption('linked');
+    await fileButton('Child of Beta').waitFor();
+
+    fs.writeFileSync(docs.Beta.index, '# Beta external edit\n\n[Replacement link](end.md)\n');
+    await expectDocument('Beta external edit');
+    await fileButton('Replacement link').waitFor();
+    await fileButton('Child of Beta').waitFor({ state: 'detached' });
+    await filesMode.selectOption('folder');
+    await fileButton('leaf.md').waitFor();
+    assert.equal(await shelfButton.getAttribute('aria-expanded'), 'true');
+    await app.evaluate(({ dialog }) => {
+      dialog.showOpenDialog = () => new Promise((resolve) => { globalThis.__chooseComplete = resolve; });
+    });
+    await page.locator('#files-choose').click();
+    await page.evaluate(() => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.id = 'fixture-drop';
+      document.body.append(input);
+    });
+    await page.locator('#fixture-drop').setInputFiles(docs.Gamma.index);
+    await page.evaluate(() => {
+      const input = document.getElementById('fixture-drop');
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(input.files[0]);
+      window.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }));
+      input.remove();
+    });
+    await expectDocument('Gamma');
+    await page.locator('#files-panel').waitFor({ state: 'hidden' });
+    await app.evaluate((target) => globalThis.__chooseComplete({ canceled: false, filePaths: [target] }), path.dirname(docs.Alpha.index));
+    await openFiles();
+    await page.locator('#files-breadcrumb').getByRole('button', { name: 'Gamma' }).waitFor();
+    assert.equal(await page.locator('#files-back').isDisabled(), true);
+
+    await page.locator('#settings-open').click();
+    const language = page.locator('#reader-settings [data-preference="language"]');
+    for (const [locale, image] of [['fa', /تصویر در دسترس نیست/], ['en', /Image unavailable/], ['ar', /الصورة غير متاحة/]]) {
+      await language.selectOption(locale);
+      await page.locator('html[lang="' + locale + '"]').waitFor();
+      await page.getByRole('img', { name: image, includeHidden: true }).waitFor({ state: 'attached' });
+    }
+    await page.locator('#settings-close').click();
+    const output = path.join(tmp, 'localized.pdf');
+    await app.evaluate(({ app, dialog }, target) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+      app.on('browser-window-created', (_event, win) => {
+        win.webContents.on('did-finish-load', async () => {
+          if (!win.webContents.getURL().startsWith('mdreader://print/')) return;
+          globalThis.__localizedPrint = await win.webContents.executeJavaScript(
+            '({ language: document.documentElement.lang, image: document.querySelector(".missing-image").textContent, ' +
+            'frontmatter: document.querySelector("summary").textContent, note: document.querySelector(".admonition-title").textContent, ' +
+            'escaped: document.getElementById("content").textContent.includes("<script>literal</script>"), scripts: document.querySelectorAll("#content script").length })'
+          );
+        });
+      });
+    }, output);
+    await page.locator('#save-pdf').click();
+    await page.waitForFunction(() => /localized\.pdf/.test(document.getElementById('reader-status').textContent));
+    assert.ok(fs.statSync(output).size > 1000);
+    const print = await app.evaluate(() => globalThis.__localizedPrint);
+    assert.equal(print.language, 'ar');
+    assert.match(print.image, /الصورة غير متاحة.*marker/);
+    assert.equal(print.frontmatter, 'البيانات الوصفية الأولية');
+    assert.equal(print.note, 'ملاحظة');
+    assert.equal(print.escaped, true);
+    assert.equal(print.scripts, 0);
+  } finally {
+    await app.close();
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
 });

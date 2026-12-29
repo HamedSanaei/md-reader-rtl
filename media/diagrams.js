@@ -66,8 +66,8 @@ async function generate(body, mermaidConfig) {
   }
 }
 
-function withWarning(result, warning) {
-  return warning && result.payload ? { ...result, warning } : { ...result };
+function withWarning(result, parsed) {
+  return parsed.warning && result.payload ? { ...result, warning: parsed.warning, ignored: parsed.ignored } : { ...result };
 }
 
 function cached(source, appearance, fontFamily) {
@@ -79,7 +79,7 @@ function cached(source, appearance, fontFamily) {
     const entry = cache.get(key);
     cache.delete(key);
     cache.set(key, entry);
-    return entry.result.then((result) => withWarning(result, parsed.warning));
+    return entry.result.then((result) => withWarning(result, parsed));
   }
 
   const entry = { size: key.length, result: null };
@@ -101,7 +101,7 @@ function cached(source, appearance, fontFamily) {
   cache.set(key, entry);
   cacheSize += entry.size;
   queue = entry.result;
-  return entry.result.then((result) => withWarning(result, parsed.warning));
+  return entry.result.then((result) => withWarning(result, parsed));
 }
 
 function renderFigure(root, state, figure) {
@@ -115,14 +115,16 @@ function renderFigure(root, state, figure) {
     if (!result.payload) {
       const feedback = document.createElement('figcaption');
       feedback.className = 'diagram-feedback';
-      feedback.textContent = result.error;
+      feedback.textContent = state.messages && document.documentElement.lang !== 'en' ?
+        (result.error === 'This diagram exceeds the SVG output size limit.' ? state.messages.diagramLarge : state.messages.diagramInvalid) :
+        result.error;
       figure.appendChild(feedback);
       return;
     }
 
     const image = document.createElement('img');
     image.className = 'diagram-image';
-    image.alt = result.title;
+    image.alt = result.title === 'Mermaid diagram' ? state.messages?.diagram || result.title : result.title;
     if (result.description) image.setAttribute('aria-description', result.description);
     image.src = result.payload;
     source.hidden = true;
@@ -132,7 +134,7 @@ function renderFigure(root, state, figure) {
     exportLink.className = 'diagram-export';
     exportLink.href = result.payload;
     exportLink.download = 'diagram-' + (state.indexes.get(figure) + 1) + '.svg';
-    exportLink.textContent = 'Save SVG';
+    exportLink.textContent = state.messages?.saveSvg || 'Save SVG';
     exportLink.addEventListener('click', (event) => event.stopPropagation());
     figure.appendChild(exportLink);
 
@@ -140,7 +142,8 @@ function renderFigure(root, state, figure) {
       const warning = document.createElement('figcaption');
       warning.className = 'diagram-warning';
       warning.setAttribute('role', 'note');
-      warning.textContent = result.warning;
+      warning.textContent = state.messages && document.documentElement.lang !== 'en' ?
+        state.messages.diagramNotice + ' (' + result.ignored.join(', ') + ')' : result.warning;
       figure.appendChild(warning);
     }
   });
@@ -150,12 +153,14 @@ function refresh(root, options = {}) {
   const figures = [...root.querySelectorAll('figure.diagram')];
   const appearance = getAppearance(options.appearance);
   const fontFamily = getFont(root);
+  // The standalone SVG embeds Vazirmatn only. Keep matching preview metrics for the default face.
+  const printFont = options.fontPreset && options.fontPreset !== 'vazirmatn' ? DEFAULT_FONT : fontFamily;
   const previous = previews.get(root);
-  if (previous?.appearance === appearance && previous.fontFamily === fontFamily &&
+  if (previous?.appearance === appearance && previous.fontFamily === fontFamily && previous.messages === options.messages &&
+      previous.printFont === printFont &&
       previous.figures.length === figures.length && previous.figures.every((figure, i) => figure === figures[i])) return;
   previous?.observer?.disconnect();
-
-  const state = { figures, appearance, fontFamily, indexes: new Map() };
+  const state = { figures, appearance, fontFamily, messages: options.messages, printFont, indexes: new Map() };
   previews.set(root, state);
   if ('IntersectionObserver' in window) {
     state.observer = new IntersectionObserver((entries) => {
@@ -184,8 +189,8 @@ async function exportAll(root) {
   const sources = state.figures.map((figure) => figure.querySelector('.diagram-source')?.textContent);
   for (const [index, source] of sources.entries()) {
     if (!source) continue;
-    const result = await cached(source, 'light', state.fontFamily);
-    if (previews.get(root) !== state) return [];
+    const result = await cached(source, 'light', state.printFont);
+    if (previews.get(root) !== state) return null;
     if (result.payload) results.push({ index, payload: result.payload });
   }
   return results;

@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const Zip = require('adm-zip');
 const manifest = require('../package.json');
+const { languages } = require('../src/i18n');
 const file = process.argv[2] || path.join(__dirname, '..', 'release', 'md-reader-rtl-hs.vsix');
 const expectedVersion = process.argv[3] || manifest.version;
 const archive = new Zip(file);
@@ -39,9 +40,17 @@ assert.match(read('extension/media/fonts/OFL.txt'), /SIL OPEN FONT LICENSE/);
 assert.match(read('extension/dist/THIRD_PARTY_NOTICES.txt'), /mermaid.+MIT/);
 for (const item of [
   'media/fonts/Vazirmatn-Variable.woff2', 'media/viewer.js', 'media/viewer.css',
+  'media/fonts/Dastkhat-Variable.woff2', 'media/fonts/Dastkhat-OFL.txt', 'package.nls.json',
   'media/navigation.js', 'dist/extension.js', 'dist/render.js', 'dist/diagrams.js',
 ]) read('extension/' + item);
 
+for (const language of Object.keys(languages)) {
+  read('extension/dist/locales/' + language + '.json');
+  const suffix = language === 'en' ? '' : '.' + language.toLowerCase();
+  read('extension/package.nls' + suffix + '.json');
+  read('extension/dist/l10n/bundle.l10n' + suffix + '.json');
+}
+assert.match(read('extension/dist/THIRD_PARTY_NOTICES.txt'), /Dastkhat v1\.220.+SIL OFL 1\.1/);
 const extensionEntry = archive.getEntry('extension/dist/extension.js');
 assert.ok(extensionEntry.header.size < 64 * 1024, `dist/extension.js unexpectedly large (${extensionEntry.header.size} bytes)`);
 const extensionCode = read('extension/dist/extension.js');

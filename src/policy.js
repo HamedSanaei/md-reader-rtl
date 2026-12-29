@@ -50,6 +50,16 @@ function isRasterPath(href) {
   return classifyLink(href) === 'relative' && RASTER.test(splitLink(href).file);
 }
 
+function isMarkdown(file) {
+  return typeof file === 'string' && /\.(?:md|markdown)$/i.test(file);
+}
+
+function validFileContext(message) {
+  return typeof message.sessionId === 'string' &&
+    /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(message.sessionId) &&
+    Number.isSafeInteger(message.generation) && message.generation >= 0;
+}
+
 function validMessage(message) {
   if (!message || typeof message !== 'object' || Array.isArray(message)) return false;
   switch (message.type) {
@@ -57,6 +67,18 @@ function validMessage(message) {
     case 'editSource':
     case 'copied':
       return true;
+    case 'fileTree':
+      return ['linked', 'folder'].includes(message.mode) &&
+        ['list', 'refresh', 'locate', 'expand', 'more', 'open', 'back', 'forward', 'hide'].includes(message.action) &&
+        Number.isSafeInteger(message.request) && message.request > 0 &&
+        (validFileContext(message) || (message.action === 'list' && message.sessionId === undefined && message.generation === undefined)) &&
+        (message.id === undefined || (typeof message.id === 'string' && /^\d{1,16}$/.test(message.id)));
+    case 'setPreferences':
+      return message.value && typeof message.value === 'object' && !Array.isArray(message.value) &&
+        Object.keys(message.value).length > 0 && Object.keys(message.value).length <= 8 &&
+        Object.entries(message.value).every(([key, value]) => /^[a-zA-Z]{1,25}$/.test(key) &&
+          (typeof value === 'boolean' || Number.isFinite(value) ||
+            (typeof value === 'string' && value.length <= 250)));
     case 'setMode':
       return MODES.includes(message.value);
     case 'setAppearance':
@@ -74,4 +96,4 @@ function validMessage(message) {
   }
 }
 
-module.exports = { classifyLink, isRasterPath, splitLink, validMessage, MODES, APPEARANCES };
+module.exports = { validFileContext, isMarkdown, classifyLink, isRasterPath, splitLink, validMessage, MODES, APPEARANCES };

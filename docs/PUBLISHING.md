@@ -2,7 +2,7 @@
 
 ## Prepare a release
 
-1. Start from a reviewed, tested commit on `main`. Update root `package.json`, root `package-lock.json`, `desktop/package.json`, `desktop/package-lock.json`, and `CHANGELOG.md` together to the same semantic version (for example `0.2.4`).
+1. Start from a reviewed, tested commit on `main`. Update root `package.json`, root `package-lock.json`, `desktop/package.json`, `desktop/package-lock.json`, and `CHANGELOG.md` together to the same semantic version (for example `0.3.0`).
 2. Run extension verification:
    - `npm ci`
    - `npm audit --audit-level=high`
@@ -24,11 +24,11 @@
 
 The **Package release** workflow runs the full cross-platform CI matrix (`ci.yml`), builds and verifies the VSIX on Ubuntu, builds and smoke-tests the Windows NSIS x64 installer on Windows, and verifies the combined release directory with `scripts/desktop-release-assets.js verify-release` before publishing.
 
-A stable GitHub release (for example `0.2.4`) publishes exactly six verified assets before being marked Latest:
+A stable GitHub release (for example `0.3.0`) publishes exactly six verified assets before being marked Latest:
 
-- `md-reader-rtl-hs-0.2.4.vsix` and `md-reader-rtl-hs-0.2.4.vsix.sha256`
+- `md-reader-rtl-hs-0.3.0.vsix` and `md-reader-rtl-hs-0.3.0.vsix.sha256`
 - `md-reader-rtl-hs-latest.vsix` and `md-reader-rtl-hs-latest.vsix.sha256` (byte-identical to the versioned VSIX)
-- `MdReaderRTL-0.2.4-win-x64-setup.exe` and `MdReaderRTL-0.2.4-win-x64-setup.exe.sha256`
+- `MdReaderRTL-0.3.0-win-x64-setup.exe` and `MdReaderRTL-0.3.0-win-x64-setup.exe.sha256`
 
 Stable direct links:
 
@@ -53,12 +53,12 @@ The standalone Windows desktop app can be packaged as a Microsoft Store AppX (`M
 
 ### Version mapping
 
-Microsoft Store requires a four-part MSIX/AppX version `Major.Minor.Build.0` with a nonzero `Major` component and a final `0` revision. Rather than altering the product's semantic version (`0.2.4`), `desktop/scripts/build-appx.js` uses a deterministic, strictly monotonic mapping:
+Microsoft Store requires a four-part MSIX/AppX version `Major.Minor.Build.0` with a nonzero `Major` component and a final `0` revision. Rather than altering the product's semantic version (`0.3.0`), `desktop/scripts/build-appx.js` uses a deterministic, strictly monotonic mapping:
 
 - Semver `X.Y.Z` → Store package version `(X + 1).Y.Z.0`
-- Example: product `0.2.4` → Store `Identity Version="1.2.4.0"`, product `1.0.0` → Store `Identity Version="2.0.0.0"`
+- Example: product `0.3.0` → Store `Identity Version="1.3.0.0"`, product `1.0.0` → Store `Identity Version="2.0.0.0"`
 
-The app manifest inside the package keeps product version `0.2.4`.
+The app manifest keeps product version `0.3.0`. The Store package version for this release is `1.3.0.0`.
 
 ### Capabilities and Store compliance
 
@@ -77,10 +77,10 @@ The app manifest inside the package keeps product version `0.2.4`.
 3. Set those values as repository/environment variables (never hardcode fake or placeholder identities in source control), then build the AppX from the approved release commit:
    ```sh
    npm run build:appx --prefix desktop
-   node desktop/scripts/check-appx.js desktop/release/MdReaderRTL-0.2.4-win-x64.appx
+   node desktop/scripts/check-appx.js desktop/release/MdReaderRTL-0.3.0-win-x64.appx
    ```
 4. Run Windows App Certification Kit (`appcert.exe`) on Windows 10/11 against the generated AppX when preparing submission.
-5. In Partner Center, complete listing metadata (description, screenshots, privacy policy stating offline/no-data-collection behavior, IARC age rating, free pricing, availability, and certification notes explaining that `runFullTrust` is required for the Electron desktop Markdown reader), upload `MdReaderRTL-0.2.4-win-x64.appx`, and submit for certification.
+5. In Partner Center, complete listing metadata (description, screenshots, privacy policy stating offline/no-data-collection behavior, IARC age rating, free pricing, availability, and certification notes explaining that `runFullTrust` is required for the Electron desktop Markdown reader), upload `MdReaderRTL-0.3.0-win-x64.appx`, and submit for certification.
 6. For future automated submissions, configure a manually approved GitHub environment (`microsoft-store`) with Partner Center / Microsoft Store Developer CLI (`msstore`) credentials; never expose Store publishing credentials to pull request workflows.
 
 ## Roll back

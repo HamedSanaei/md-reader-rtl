@@ -50,6 +50,7 @@ async function main() {
   });
 
   // Reuse the exact shared bundles, fonts, CSS, and notices without source duplication.
+  copyDir(path.join(repoRoot, 'dist', 'locales'), path.join(desktopDist, 'locales'));
   copyFile(path.join(repoRoot, 'dist', 'render.js'), path.join(desktopDist, 'render.js'));
   copyFile(path.join(repoRoot, 'dist', 'diagrams.js'), path.join(desktopAssets, 'dist', 'diagrams.js'));
   copyDir(path.join(repoRoot, 'dist', 'chunks'), path.join(desktopAssets, 'dist', 'chunks'));

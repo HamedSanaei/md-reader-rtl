@@ -11,7 +11,11 @@ Open Markdown in desktop VS Code (or the standalone Windows app) and choose **Md
 - Edits saved externally (for example in Notepad) reload automatically in the open reader window.
 - Preferences are stored locally in `%APPDATA%\md-reader-rtl-desktop\settings.json`.
 
-## Outline and search
+## Files, outline, and search
+
+- **Files → Linked documents** lists local Markdown links. Expand a linked file to inspect its own links. Relative paths distinguish files with matching names. A link with a heading fragment jumps to that heading.
+- **Files → Folder tree** browses the containing workspace or standalone file's folder. On Windows desktop, choose a different local folder with **Choose Markdown folder**. **Expand current file location** opens the ancestors of the active file. Folder breadcrumbs open the corresponding branch.
+- Back and Forward follow available documents in reading history, including heading fragments. The visible linked tree updates after source edits. Open branches remain available when revisiting recent documents. Use **Show more** on a branch to continue through large folders or link lists. A branch loads up to 80 results at a time. Linked documents are checked within the first 384 KiB and up to 900 Markdown links. **Expand current file location** can reach the active file before its page is loaded. **Refresh tree** reloads the current tree. Use Tab to reach branch and file buttons, then Enter or Space to activate them. Escape closes the sidebar.
 
 - **Outline** shows heading levels and tracks your reading position. Choose a heading to jump. Tab moves through controls and links. In the outline, use Up, Down, Home, and End to move between entries.
 - **Find** or **Ctrl+F** (**Cmd+F** on macOS) opens text search when the preview has focus. Enter moves to the next match, Shift+Enter moves back, and Escape closes search. Search matches Persian and Arabic variants of kaf and yeh and normalizes Arabic and Persian digits.
@@ -25,7 +29,13 @@ Documents inside a VS Code workspace can refer to assets within the same workspa
 
 ## Settings
 
-In VS Code, search Settings for **Md Reader RTL**.
+Open **Settings** in the reader toolbar. Both hosts apply changes immediately and save them in their usual configuration. VS Code also exposes these preferences under **Md Reader RTL** in Settings.
+
+**Document width** starts at a 940 px maximum and shrinks to fit narrow panes. Full width and custom percentages use the available reading column after the sidebar. Use the percentage input or slider to pick 10–100%. Saved pixel widths remain active in Legacy mode. **Reset to Default** restores 940 px.
+
+**Prose font** lets you preview Vazirmatn, Dastkhat, the system font, or an installed font. Dastkhat and Vazirmatn work offline. Kalameh and IRANYekan require a locally installed licensed copy. When the requested font is unavailable, the reader falls back to Vazirmatn. Code fonts are independent.
+
+**Language** controls the toolbar, settings, menus, and reader messages. Automatic follows VS Code or Windows. English, Persian and Arabic are the primary locales. Urdu, Pashto, Kurdish Sorani, Arabic-script Sindhi, Uyghur, Arabic-script Kashmiri and Dhivehi are available offline as preview translations pending independent language review. The document uses its own Auto/RTL/LTR setting. Native VS Code contributions follow the active VS Code display language.
 
 | Setting | Default | Values |
 | --- | --- | --- |
@@ -34,14 +44,18 @@ In VS Code, search Settings for **Md Reader RTL**.
 | `mdReaderRtl.fontFamily` | Bundled Vazirmatn | Comma-separated installed fonts and generic CSS font family names, e.g. `Noto Sans Arabic, Tahoma, sans-serif` |
 | `mdReaderRtl.fontSize` | 17 px | 12–32 px, also adjustable with A− and A+ |
 | `mdReaderRtl.lineHeight` | 1.85 | 1.2–2.8 |
-| `mdReaderRtl.documentWidth` | 940 px | 360–1800 px. Narrow panes use the available width. |
+| `mdReaderRtl.documentWidth` | 940 px | Legacy and fixed modes accept 360–1800 px. |
+| `mdReaderRtl.widthMode` / `mdReaderRtl.widthPercent` | Legacy / 80% | Saved pixels, 940 px default, fixed pixels, full width, or 10–100% of the reading column. |
+| `mdReaderRtl.fontPreset` | Legacy | Preserve the previously selected font, or pick a bundled, system, or installed font. |
+| `mdReaderRtl.language` | Automatic | Use the host UI locale or an explicitly selected language. |
+| `mdReaderRtl.fileNavigation` | Linked documents | Switch between document links and the folder tree. |
 | `mdReaderRtl.codeFontFamily` | VS Code editor monospace | Independent installed font list, e.g. `Cascadia Code, Consolas, monospace` |
 
 ## Print and save a PDF
 
 1. Finish any source edits and wait for the viewer to refresh.
 2. In VS Code, choose **Print** to open a local HTML page in your default browser and pick your printer or **Save as PDF**. In the standalone Windows app, choose **Print** (`Ctrl+P`) or **Save PDF** (`Ctrl+Shift+P`).
-3. Print uses light paper colors and the current type size, direction, and fonts. Table cells and long code lines wrap for pagination.
+3. Print uses light paper colors, the current type size and direction, and the page size picked for export. Document prose uses Vazirmatn or Dastkhat for export. Source code uses the export monospace font, and Mermaid uses its own embeddable font. Table cells and long code lines wrap for pagination.
 
 ## Troubleshooting
 

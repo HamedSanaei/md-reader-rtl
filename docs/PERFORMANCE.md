@@ -54,3 +54,37 @@ Measured against the packaged x64 application (`desktop/release/win-unpacked/Md 
 | Document launch (Persian path + spaces, full bilingual fixture) | 655–807 ms |
 | Main process RSS (active document with 4 Mermaid figures + PDF export) | 138.1–139.1 MiB |
 | Total working set across Electron processes (4 processes) | 542.4–542.5 MiB |
+
+## v0.3.0 comparison
+
+The Windows x64 comparison used the installed v0.2.4 baseline and the v0.3.0 packaged executable, both with Electron 45.8.2. Desktop values are medians across five alternating runs per scenario using isolated profiles. The document case opened the same bilingual fixture and sampled memory and cumulative CPU after the first Mermaid diagram appeared. The CPU total includes browser, renderer and other Electron processes.
+
+| Desktop metric | v0.2.4 | v0.3.0 |
+| --- | ---: | ---: |
+| Launch to visible empty state | 501.26 ms | 509.42 ms |
+| Launch to visible document | 649.69 ms | 697.60 ms |
+| Main-process RSS, open document | 126.15 MiB | 126.37 MiB |
+| Total working set, open document | 443.07 MiB | 444.17 MiB |
+| Cumulative CPU, empty state | 1,034 ms | 1,091 ms |
+| Cumulative CPU, open document and first diagram | 1,965 ms | 2,151 ms |
+| NSIS x64 installer | 118.08 MiB | 118.25 MiB |
+
+The iteration deferred file navigation module initialization and reused the selected locale when building native menus. The median empty-state launch was 8 ms slower than v0.2.4. Document launch was 48 ms slower. The desktop measurements cover the whole app and do not isolate the remaining first-document difference.
+
+The cold Extension Host probe uses nine new Node 26.3.0 processes per build and measures `require + activate` with the VS Code API stubbed. The Markdown renderer stayed unloaded in every probe. The paired renderer benchmark uses the two built render bundles, 1,100 sections, three warm-ups and seven timed iterations.
+
+| Extension metric | v0.2.4 | v0.3.0 |
+| --- | ---: | ---: |
+| Cold module load and activation | 26.09 ms | 25.98 ms |
+| Cold probe CPU time | 31 ms | 31 ms |
+| Cold probe heap delta | 1.49 MiB | 1.54 MiB |
+| Cold probe RSS delta | 3.01 MiB | 3.01 MiB |
+| Extension entry bundle | 23,287 bytes | 39,401 bytes |
+| Renderer bundle | 555,228 bytes | 556,795 bytes |
+| Render time | 115.80 ms | 119.51 ms |
+| Render heap delta | 27.67 MiB | 27.83 MiB |
+| VSIX | 2,633,418 bytes | 2,920,894 bytes |
+
+On a generated folder with 180 Markdown documents per branch, the median first expansion was 3.71 ms in folder mode and 27.09 ms in linked-document mode. Linked mode parses Markdown links and validates targets. The title and accessibility attributes of rendered elements account for the additional HTML. Dastkhat adds 151,544 source bytes (151,594 bytes inside the VSIX) plus its OFL. The VSIX also includes the new localization data and two product screenshots.
+
+Repeat the renderer test with `npm run benchmark -- dist/render.js` after building. Run `node scripts/benchmark-reader.js /path/to/baseline/dist/extension.js` to repeat the cold module and tree probes.

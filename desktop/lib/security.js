@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { validMessage } = require('../../src/policy');
+const { validFileContext, validMessage } = require('../../src/policy');
 const { contained } = require('../../src/resources');
 
 const APP_SCHEME = 'mdreader';
@@ -16,6 +16,7 @@ const STATIC_ASSETS = new Map([
   ['/media/viewer.css', 'text/css; charset=utf-8'],
   ['/media/viewer.js', 'text/javascript; charset=utf-8'],
   ['/media/navigation.js', 'text/javascript; charset=utf-8'],
+  ['/media/fonts/Dastkhat-Variable.woff2', 'font/woff2'],
   ['/media/fonts/Vazirmatn-Variable.woff2', 'font/woff2'],
   ['/dist/diagrams.js', 'text/javascript; charset=utf-8'],
   ['/dist/katex/katex.min.css', 'text/css; charset=utf-8'],
@@ -75,6 +76,7 @@ function isTrustedSender(event) {
 function validDesktopMessage(message) {
   if (!message || typeof message !== 'object' || Array.isArray(message)) return false;
   if (message.type === 'openFile') return true;
+  if (message.type === 'chooseTreeFolder') return validFileContext(message);
   if (message.type === 'savePdf') {
     return Number.isSafeInteger(message.revision) && Array.isArray(message.diagrams) && message.diagrams.length <= 500;
   }

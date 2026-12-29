@@ -2,7 +2,7 @@
   "name": "md-reader-rtl-hs",
   "displayName": "Md Reader RTL",
   "description": "A polished Markdown viewer for Persian, Arabic, and bilingual technical documents, with first-class RTL/LTR support.",
-  "version": "0.2.4",
+  "version": "0.3.0",
   "publisher": "HamedSanaei",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -53,7 +53,7 @@
         "mdReaderRtl.openByDefault": {
           "type": "boolean",
           "default": true,
-          "description": "Open Markdown files in Md Reader RTL instead of the text editor. Diff views are never changed."
+          "description": "%openByDefaultDescription%"
         },
         "mdReaderRtl.appearance": {
           "type": "string",
@@ -63,38 +63,136 @@
             "dark"
           ],
           "default": "auto",
-          "description": "Choose the reader appearance. Auto follows VS Code, including High Contrast."
+          "description": "%appearanceDescription%",
+          "enumItemLabels": [
+            "%auto%",
+            "%light%",
+            "%dark%"
+          ]
         },
         "mdReaderRtl.fontSize": {
           "type": "number",
           "minimum": 12,
           "maximum": 32,
           "default": 17,
-          "description": "Reader text size in pixels."
+          "description": "%fontSize%"
         },
         "mdReaderRtl.fontFamily": {
           "type": "string",
           "default": "",
-          "description": "Comma-separated installed font names or generic families for prose. Empty uses bundled Vazirmatn."
+          "description": "%fontDescription%"
         },
         "mdReaderRtl.codeFontFamily": {
           "type": "string",
           "default": "",
-          "description": "Comma-separated installed font names or generic families for code. Empty follows the editor monospace font."
+          "description": "%codeFontDescription%"
         },
         "mdReaderRtl.lineHeight": {
           "type": "number",
           "minimum": 1.2,
           "maximum": 2.8,
           "default": 1.85,
-          "description": "Unitless line height for reader prose."
+          "description": "%lineHeight%"
         },
         "mdReaderRtl.documentWidth": {
           "type": "number",
           "minimum": 360,
           "maximum": 1800,
           "default": 940,
-          "description": "Maximum width of the document in pixels."
+          "description": "%pixels%"
+        },
+        "mdReaderRtl.widthMode": {
+          "type": "string",
+          "default": "legacy",
+          "enum": [
+            "legacy",
+            "default",
+            "full",
+            "percentage",
+            "fixed"
+          ],
+          "enumItemLabels": [
+            "%legacy%",
+            "%widthDefault%",
+            "%widthFull%",
+            "%widthPercentage%",
+            "%widthLegacy%"
+          ],
+          "description": "%widthDescription%"
+        },
+        "mdReaderRtl.fontPreset": {
+          "type": "string",
+          "default": "legacy",
+          "enum": [
+            "legacy",
+            "vazirmatn",
+            "dastkhat",
+            "kalameh",
+            "iranyekan",
+            "system",
+            "custom"
+          ],
+          "enumItemLabels": [
+            "%legacy%",
+            "%vazirmatn%",
+            "%dastkhat%",
+            "%kalameh%",
+            "%iranyekan%",
+            "%systemFont%",
+            "%customFont%"
+          ],
+          "description": "%fontPreset%"
+        },
+        "mdReaderRtl.language": {
+          "type": "string",
+          "default": "auto",
+          "enum": [
+            "auto",
+            "en",
+            "fa",
+            "ar",
+            "ur",
+            "ps",
+            "ckb",
+            "sd-Arab",
+            "ug-Arab",
+            "ks-Arab",
+            "dv"
+          ],
+          "enumItemLabels": [
+            "%auto%",
+            "English",
+            "فارسی",
+            "العربية",
+            "اردو (Preview)",
+            "پښتو (Preview)",
+            "کوردیی سۆرانی (Preview)",
+            "سنڌي (Preview)",
+            "ئۇيغۇرچە (Preview)",
+            "کٲشُر (Preview)",
+            "ދިވެހި (Preview)"
+          ],
+          "description": "%languageDescription%"
+        },
+        "mdReaderRtl.fileNavigation": {
+          "type": "string",
+          "default": "linked",
+          "enum": [
+            "linked",
+            "folder"
+          ],
+          "enumItemLabels": [
+            "%linked%",
+            "%folder%"
+          ],
+          "description": "%treeMode%"
+        },
+        "mdReaderRtl.widthPercent": {
+          "type": "number",
+          "default": 80,
+          "minimum": 10,
+          "maximum": 100,
+          "description": "%widthValue%"
         }
       }
     },
@@ -116,12 +214,12 @@
     "commands": [
       {
         "command": "mdReaderRtl.editSource",
-        "title": "Md Reader RTL: Edit Source",
+        "title": "%commandEdit%",
         "icon": "$(edit)"
       },
       {
         "command": "mdReaderRtl.openViewer",
-        "title": "Md Reader RTL: Open in Viewer",
+        "title": "%commandOpen%",
         "icon": "$(book)"
       }
     ],
@@ -145,7 +243,7 @@
     "test:render": "node test/render.test.js",
     "package": "npm run build && vsce package --no-dependencies --out release/md-reader-rtl-hs.vsix",
     "test": "npm run test:render && npm run test:core",
-    "test:core": "node --test test/core.test.js test/navigation.test.js test/release-assets.test.js test/startup.test.js",
+    "test:core": "node --test test/core.test.js test/navigation.test.js test/release-assets.test.js test/startup.test.js test/reader-preferences.test.js test/file-navigation.test.js",
     "test:webview": "node --test test/*.browser.test.js",
     "test:integration": "node scripts/run-integration.js",
     "test:vsix": "node scripts/check-vsix.js",
@@ -174,5 +272,6 @@
     "@vscode/vsce": {
       "minimatch": "^11.0.1"
     }
-  }
+  },
+  "l10n": "./dist/l10n"
 }

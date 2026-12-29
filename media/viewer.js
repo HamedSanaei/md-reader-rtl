@@ -21,12 +21,114 @@
   const settings = { fontSize: 17, appearance: 'auto', fontFamily: '' };
   const post = (type, value) => vscode.postMessage({ type, value });
   const notify = (text) => { status.textContent = text; };
-  const navigation = globalThis.MdReaderNavigation.createNavigation(content, vscode, notify);
+  const preferenceDialog = document.getElementById('reader-settings');
+  const preferences = Array.from(document.querySelectorAll('[data-preference]'));
+  const previewStatus = document.getElementById('font-status');
+  const staticLabels = Array.from(document.querySelectorAll('[data-text], [data-label], [data-title], [data-placeholder], [data-preview-name]'));
+  let messages;
+  let chosenFont;
+  let fontPreviewRevision = 0;
+  let fontAvailable;
+  const t = (key, fallback = '') => messages?.[key] || fallback;
+  const navigation = globalThis.MdReaderNavigation.createNavigation(content, vscode, notify, t);
+  const files = globalThis.MdReaderNavigation.createFiles(vscode, t);
+  const resets = {
+    openByDefault: { openByDefault: true },
+    appearance: { appearance: 'auto' },
+    typography: { fontPreset: 'vazirmatn', fontFamily: '', codeFontFamily: '', fontSize: 17, lineHeight: 1.85 },
+    layout: { widthMode: 'default', widthPercent: 80 },
+    language: { language: 'auto' },
+    fileNavigation: { fileNavigation: 'linked' },
+  };
+
+  function translate(elements) {
+    if (!messages) return;
+    for (const element of elements) {
+      const { text, label, title, placeholder, previewName } = element.dataset;
+      if (previewName) element.textContent = previewName + ' (' + t('previewLanguage', 'Preview') + ')';
+      if (text && t(text)) element.textContent = t(text);
+      for (const [attr, key] of [['aria-label', label], ['title', title], ['placeholder', placeholder]]) {
+        if (key && t(key)) element.setAttribute(attr, t(key));
+      }
+    }
+  }
+
+  function translateMissingImage(element) {
+    const fallback = t('unavailableImage', 'Image unavailable');
+    const label = fallback + (element.dataset.imageAlt ? ': ' + element.dataset.imageAlt : '');
+    element.textContent = label;
+    element.setAttribute('aria-label', label);
+  }
+
+  function translateDocument() {
+    translate(content.querySelectorAll('[data-text], [data-label], [data-title]'));
+    for (const image of content.querySelectorAll('[data-image-alt]')) translateMissingImage(image);
+    for (const title of content.querySelectorAll('.admonition > .admonition-title > strong')) {
+      const kind = Array.from(title.closest('.admonition').classList).find((name) => name.startsWith('admonition-'));
+      title.textContent = t(kind?.slice(11), title.textContent);
+    }
+  }
+
+  function updateLanguage(ui) {
+    if (!ui || !ui.messages) return false;
+    if (document.documentElement.lang === ui.locale && document.documentElement.dir === ui.dir) {
+      messages ||= ui.messages;
+      return false;
+    }
+    messages = ui.messages;
+    document.documentElement.lang = ui.locale;
+    document.documentElement.dir = ui.dir;
+    translate(staticLabels);
+    navigation.updateLanguage();
+    files.updateLanguage();
+    return true;
+  }
+
+  function showFontStatus() {
+    previewStatus.textContent = chosenFont === undefined ? '' :
+      fontAvailable === false ? t('fontUnavailable') : t('installedHint');
+  }
+
+  function previewFont(data) {
+    const names = ['kalameh', 'iranyekan', 'custom'].includes(data.fontPreset) ? data.fontFamily : undefined;
+    if (names === chosenFont) return showFontStatus();
+    chosenFont = names;
+    fontAvailable = undefined;
+    const revision = ++fontPreviewRevision;
+    showFontStatus();
+    if (names === undefined) return;
+    // A local() probe checks availability without network access or system enumeration.
+    const families = names.split(',').map((value) => value.trim().replace(/^"|"$/g, ''))
+      .filter((value) => /^[\p{L}\p{M}\p{N} _.-]+$/u.test(value));
+    const probes = families.map((value) => Promise.resolve().then(() =>
+      new FontFace('MdReaderFontProbe', 'local("' + value + '")').load()));
+    Promise.any(probes).then(() => true, () => false).then((available) => {
+      if (revision !== fontPreviewRevision) return;
+      fontAvailable = available;
+      showFontStatus();
+    });
+  }
+
+  function syncPreferences(data) {
+    for (const control of preferences) {
+      const key = control.dataset.preference;
+      const value = key === 'fontFamily' ? data.customFontFamily : data[key];
+      if (value !== undefined) {
+        if (control.type === 'checkbox') control.checked = value;
+        else if (control !== document.activeElement || control.type !== 'text') control.value = value;
+      }
+      if (key === 'widthPercent') control.closest('label').hidden = data.widthMode !== 'percentage';
+      if (key === 'documentWidth') control.closest('label').hidden = data.widthMode !== 'fixed';
+      if (key === 'fontFamily') control.closest('label').hidden = data.fontPreset !== 'custom';
+    }
+    if (preferenceDialog.open) previewFont(data);
+  }
+
   const diagrams = globalThis.MdReaderDiagrams;
   let renderRevision;
 
   function setDocumentControlsEnabled(enabled) {
-    for (const control of [copyButton, print, savePdf, editButton, outlineToggle, searchToggle]) {
+    for (const control of [copyButton, print, savePdf, editButton, outlineToggle, searchToggle, document.getElementById('files-toggle')]) {
       if (control) control.disabled = !enabled;
     }
   }
@@ -36,19 +138,27 @@
   }
 
   function applySettings(data) {
+    const languageChanged = updateLanguage(data.ui);
+    if (languageChanged) translateDocument();
+    syncPreferences(data);
+    files.change(data.fileNavigation, data.fileContext, data.refreshFiles ? 'update' : undefined);
     const previousSystemDark = body.classList.contains('system-dark');
     if (data.systemTheme === 'dark' || data.systemTheme === 'light') {
       body.classList.toggle('system-dark', data.systemTheme === 'dark');
     }
     const systemChanged = previousSystemDark !== body.classList.contains('system-dark');
-    const renderDiagram = settings.appearance !== data.appearance || settings.fontFamily !== data.fontFamily || systemChanged;
+    const renderDiagram = settings.appearance !== data.appearance || settings.fontFamily !== data.fontFamily ||
+      settings.fontPreset !== data.fontPreset || systemChanged || languageChanged;
     Object.assign(settings, {
       appearance: data.appearance,
       fontFamily: data.fontFamily,
+      fontPreset: data.fontPreset,
+      messages,
       fontSize: data.fontSize,
     });
     const size = Number.isFinite(data.fontSize) ? data.fontSize : 17;
-    const width = Number.isFinite(data.documentWidth) ? data.documentWidth + 'px' : '';
+    const width = /^\d+(?:\.\d+)?(?:px|%)$/.test(data.widthCss || '') ? data.widthCss :
+      Number.isFinite(data.documentWidth) ? data.documentWidth + 'px' : '';
     const styles = [
       ['--fs', size + 'px'],
       ['--line-height', Number.isFinite(data.lineHeight) ? String(data.lineHeight) : ''],
@@ -59,7 +169,7 @@
     for (const [property, value] of styles) body.style.setProperty(property, value || '');
     body.dataset.appearance = data.appearance || 'auto';
     appearance.value = body.dataset.appearance;
-    fontValue.textContent = String(size);
+    fontValue.textContent = new Intl.NumberFormat(document.documentElement.lang).format(size);
     fontDown.disabled = size <= 12;
     fontUp.disabled = size >= 32;
     document.querySelectorAll('button[data-mode]').forEach((button) => {
@@ -70,17 +180,22 @@
 
   function missingImage(image) {
     const fallback = document.createElement('span');
-    const label = 'Image unavailable' + (image.alt ? ': ' + image.alt : '');
     fallback.className = 'missing-image';
-    fallback.textContent = label;
+    fallback.dataset.imageAlt = image.alt;
     fallback.setAttribute('role', 'img');
-    fallback.setAttribute('aria-label', label);
+    translateMissingImage(fallback);
     image.replaceWith(fallback);
   }
 
   function handleMessage(data) {
     if (!data) return;
-    if (data.type === 'settings') {
+    if (data.type === 'showSettings') {
+      showSettings();
+    } else if (data.type === 'fileTree') {
+      files.apply(data);
+    } else if (data.type === 'filesContext') {
+      files.change(undefined, data.fileContext, data.refresh ? 'resync' : undefined);
+    } else if (data.type === 'settings') {
       if (applySettings(data)) refreshDiagrams();
     } else if (data.type === 'empty') {
       applySettings(data);
@@ -98,6 +213,7 @@
       setDocumentControlsEnabled(true);
       content.dir = data.dir;
       content.innerHTML = data.html;
+      translateDocument();
       for (const image of content.querySelectorAll('img.document-image')) {
         if (image.complete && image.naturalWidth === 0) missingImage(image);
       }
@@ -134,17 +250,45 @@
     button.disabled = true;
     const revision = renderRevision;
     try {
-      const images = (await diagrams?.exportAll(content)) || [];
-      if (revision !== renderRevision) {
-        notify('The document changed while preparing PDF. Select Print again.');
+      let images = [];
+      if (diagrams) images = await diagrams.exportAll(content).catch(() => []);
+      if (images === null || revision !== renderRevision) {
+        notify(t('pdfChanged', 'The document changed while preparing PDF. Select Print again.'));
         return;
       }
       vscode.postMessage({ type, diagrams: images, revision });
-    } catch {
-      if (revision === renderRevision) vscode.postMessage({ type, diagrams: [], revision });
     } finally {
       button.disabled = renderRevision === undefined;
     }
+  }
+
+  function showSettings() {
+    if (preferenceDialog.open) return;
+    preferenceDialog.showModal();
+    previewFont(settings);
+  }
+
+  document.getElementById('settings-open').addEventListener('click', showSettings);
+  document.getElementById('settings-close').addEventListener('click', () => preferenceDialog.close());
+
+  for (const control of preferences) {
+    if (control.type === 'range' && control.dataset.preference === 'widthPercent') {
+      control.addEventListener('input', () => {
+        body.style.setProperty('--document-width', control.valueAsNumber + '%');
+        preferenceDialog.querySelector('input[type="number"][data-preference="widthPercent"]').value = control.value;
+      });
+    }
+    control.addEventListener('change', () => {
+      if (!control.reportValidity()) return;
+      const key = control.dataset.preference;
+      const value = control.type === 'checkbox' ? control.checked : ['range', 'number'].includes(control.type) ?
+        control.valueAsNumber : control.value;
+      if (typeof value === 'number' && !Number.isFinite(value)) return;
+      post('setPreferences', { [key]: value });
+    });
+  }
+  for (const button of preferenceDialog.querySelectorAll('[data-reset]')) {
+    button.addEventListener('click', () => post('setPreferences', resets[button.dataset.reset]));
   }
 
   print.addEventListener('click', () => requestDocumentExport('print', print));
@@ -243,7 +387,7 @@
     try {
       anchor = decodeURIComponent(href.slice(1));
     } catch {
-      notify('Invalid heading or reference link.');
+      notify(t('invalidHeading', 'Invalid heading or reference link.'));
       return;
     }
     navigation.jumpTo(anchor, true);

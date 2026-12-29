@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- Added lazy linked-document and folder trees, history, breadcrumbs, and heading navigation in VS Code and Windows desktop (#26).
+- Added shared reader settings and responsive default, full-width and percentage layouts. Saved fixed pixel widths remain available (#27).
+- Added the offline Dastkhat variable font, a live font preview, and optional installed-font presets for Kalameh and IRANYekan (#28).
+- Localized the reader interface in ten languages with an automatic language setting and separate UI and document directions. Seven additional locales are marked as preview (#29).
+- Synchronized Files with the active document and rejected stale tree actions. Added continuation for large branches and kept printed labels in the selected language.
+- Refresh the visible linked tree after source edits, skip unavailable entries in reading history, and cancel PDF or print preparation when Mermaid output becomes stale.
+
 ## 0.2.4
 
 - Deferred loading of the Markdown renderer (`markdown-it`, KaTeX, Highlight.js) into a separate lazy-loaded bundle (`dist/render.js`), cutting empty-workspace Extension Host CPU usage during startup by ~97% while preserving automatic viewer opening, Edit Source, Text Editor preference, dirty-tab handling, and diff views (#21).

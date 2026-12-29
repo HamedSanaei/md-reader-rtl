@@ -99,7 +99,7 @@ test('source extension activation defers renderer and heavy dependencies until f
   const startupOnly = runIsolationProbe(sourceEntry, false);
   assert.equal(startupOnly.isLoadedBefore, false);
   for (const mod of startupOnly.loadedBeforeRender) {
-    assert.doesNotMatch(mod, /(?:^|\/)(?:render|math|extended-markdown|direction)$|markdown-it|katex|highlight\.js/,
+    assert.doesNotMatch(mod, /(?:^|\/)(?:render|math|extended-markdown|direction|file-navigation)$|markdown-it|katex|highlight\.js/,
       `Unexpected heavy module loaded at startup: ${mod}`);
   }
 

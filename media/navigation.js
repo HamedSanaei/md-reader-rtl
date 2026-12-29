@@ -82,7 +82,7 @@
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE) return;
-      if (node.matches('button, [hidden], [aria-hidden="true"], .katex-mathml, .diagram')) return;
+      if (node.matches('button, [hidden], [aria-hidden="true"], .katex-mathml, .diagram, .admonition-title, .missing-image, [data-text]')) return;
       const block = blockTags.has(node.tagName);
       if (block) flush();
       for (const child of node.childNodes) visit(child);
@@ -104,7 +104,7 @@
     return [nodes[left].node, offset - nodes[left].offset];
   }
 
-  function createNavigation(content, state, notify) {
+  function createNavigation(content, state, notify, t = (_key, fallback) => fallback) {
     const toolbar = document.getElementById('toolbar');
     const outline = document.getElementById('outline');
     const outlineToggle = document.getElementById('outline-toggle');
@@ -180,7 +180,7 @@
       const target = headingNodes.get(anchor) || headingNodes.get(foldedAnchor) ||
         content.querySelector('#' + CSS.escape(anchor)) || content.querySelector('#' + CSS.escape(foldedAnchor));
       if (!target || !content.contains(target)) {
-        notify('Heading or reference not found.');
+        notify(t('headingMissing', 'Heading or reference not found.'));
         return false;
       }
       target.scrollIntoView({ block: 'start' });
@@ -203,7 +203,8 @@
         const link = document.createElement('a');
         link.href = '#' + encodeURIComponent(item.id);
         link.dir = 'auto';
-        link.textContent = item.text || 'Untitled section';
+        link.textContent = item.text || t('untitled', 'Untitled section');
+        if (!item.text) link.dataset.untitled = '';
         links.set(item.id, link);
         row.append(link);
         if (item.children.length) addOutlineList(item.children, row);
@@ -220,7 +221,9 @@
         selected.priority = 1;
         CSS.highlights.set('reader-current', selected);
       }
-      searchCount.textContent = (result + 1) + ' / ' + matches.length;
+      const formatter = new Intl.NumberFormat(document.documentElement.lang);
+      searchCount.textContent = t('matchCount', '{current} / {total}')
+        .replace('{current}', formatter.format(result + 1)).replace('{total}', formatter.format(matches.length));
       if (!scroll) return;
       const parent = range.startContainer.parentElement;
       let disclosure = parent.closest('details:not([open])');
@@ -275,7 +278,7 @@
         }
       }
       searchPrevious.disabled = searchNext.disabled = matches.length === 0;
-      searchCount.textContent = needle ? 'No matches' : '';
+      searchCount.textContent = needle ? t('noMatches', 'No matches') : '';
       if (matches.length) navigateResult(0, scroll);
     }
 
@@ -349,6 +352,12 @@
     find(false);
     return {
       jumpTo,
+      updateLanguage() {
+        if (matches.length) navigateResult(result, false);
+        else if (searchCount.textContent) searchCount.textContent = t('noMatches', 'No matches');
+        if (!headingNodes.size) outlineList.textContent = t('noHeadings', 'No headings');
+        for (const link of outlineList.querySelectorAll('[data-untitled]')) link.textContent = t('untitled', 'Untitled section');
+      },
       refresh(headings) {
         index = null;
         links.clear();
@@ -365,16 +374,271 @@
           sectionAnchors.push({ id, element });
         }
         if (headings.length) addOutlineList(outlineTree(headings), outlineList);
-        else outlineList.textContent = 'No headings';
+        else outlineList.textContent = t('noHeadings', 'No headings');
         find(false);
         trackSection();
       },
     };
   }
 
+  function createFiles(state, t) {
+    const sidebar = document.getElementById('outline');
+    const toggle = document.getElementById('files-toggle');
+    const panel = document.getElementById('files-panel');
+    const outline = document.getElementById('outline-list');
+    const list = document.getElementById('files-list');
+    const path = document.getElementById('files-breadcrumb');
+    const back = document.getElementById('files-back');
+    const forward = document.getElementById('files-forward');
+    const locate = document.getElementById('files-locate');
+    const choose = document.getElementById('files-choose');
+    let mode = 'linked';
+    let request = 0;
+    let response;
+    let pendingCrumb;
+    let sessionId = null;
+    let generation = 0;
+    let navigating = false;
+    let refreshPending = false;
+
+    function clear() {
+      refreshPending = false;
+      response = undefined;
+      request++;
+      navigating = false;
+      list.inert = path.inert = false;
+      list.textContent = '';
+      path.textContent = '';
+      back.disabled = forward.disabled = locate.disabled = true;
+    }
+
+    function send(action, id) {
+      if ((!sessionId && action !== 'list') || (navigating && action !== 'hide')) return;
+      const context = sessionId ? { sessionId, generation } : {};
+      if (action === 'hide') {
+        refreshPending = false;
+        navigating = false;
+        list.inert = path.inert = false;
+      }
+      if (['open', 'back', 'forward'].includes(action)) {
+        navigating = true;
+        list.inert = path.inert = true;
+        back.disabled = forward.disabled = true;
+      }
+      state.postMessage({ type: 'fileTree', action, id, mode, request: ++request, ...context });
+    }
+
+    function updateLabels(open) {
+      const title = document.querySelector('#sidebar-heading [data-text]');
+      const close = document.getElementById('outline-close');
+      title.dataset.text = open ? 'files' : 'onPage';
+      sidebar.dataset.label = open ? 'fileNavigation' : 'outlineAria';
+      close.dataset.label = open ? 'closeFiles' : 'closeOutline';
+      title.textContent = t(title.dataset.text, open ? 'Files' : 'On this page');
+      sidebar.setAttribute('aria-label', t(sidebar.dataset.label, open ? 'File navigation' : 'Document outline'));
+      close.setAttribute('aria-label', t(close.dataset.label, open ? 'Close file navigation' : 'Close outline'));
+    }
+
+    function setOpen(open) {
+      updateLabels(open);
+      panel.hidden = !open;
+      outline.hidden = open;
+      toggle.setAttribute('aria-expanded', String(open));
+      document.getElementById('outline-toggle').setAttribute('aria-expanded', String(!open && !sidebar.hidden));
+      if (open) {
+        sidebar.hidden = false;
+        if (!response) list.textContent = t('loading', 'Loading…');
+        send('list');
+      }
+    }
+
+    function caption(key, fallback, parent) {
+      const item = document.createElement('li');
+      item.textContent = t(key, fallback);
+      parent.append(item);
+    }
+
+    function addNode(node, parent, root = false) {
+      const item = document.createElement('li');
+      const row = document.createElement('div');
+      const button = document.createElement('button');
+      row.className = 'file-row';
+      item.append(row);
+      if (node.expandable && !root && !node.folder) {
+        const disclosure = document.createElement('button');
+        disclosure.type = 'button';
+        disclosure.textContent = node.open ? '−' : '+';
+        disclosure.dataset.action = 'expand';
+        disclosure.dataset.id = node.id;
+        disclosure.setAttribute('aria-expanded', String(node.open));
+        disclosure.setAttribute('aria-label', t('expand', 'Expand {name}').replace('{name}', node.label));
+        row.append(disclosure);
+      }
+      button.type = 'button';
+      button.dataset.id = node.id;
+      button.dataset.action = node.folder ? 'expand' : 'open';
+      if (node.folder) button.setAttribute('aria-expanded', String(node.open));
+      const name = document.createElement('bdi');
+      name.textContent = node.label;
+      button.append(name);
+      if (node.path && node.path !== node.label) {
+        const location = document.createElement('small');
+        location.dir = 'ltr';
+        location.textContent = node.path;
+        button.append(location);
+      }
+      if (node.active && !node.folder) button.setAttribute('aria-current', 'page');
+      if (node.blocked || (node.folder && (!node.expandable || root))) button.disabled = true;
+      if (node.blocked || node.loop) {
+        const info = document.createElement('small');
+        info.textContent = node.blocked ? t('treeUnavailable', 'File or folder unavailable') : t('treeCycle', 'Already in this branch');
+        button.append(info);
+      }
+      row.append(button);
+      if (node.children) {
+        const sublist = document.createElement('ul');
+        for (const child of node.children) addNode(child, sublist);
+        if (node.more) {
+          const more = document.createElement('li');
+          const next = document.createElement('button');
+          next.type = 'button';
+          next.dataset.action = 'more';
+          next.dataset.id = node.id;
+          next.textContent = t('treeMore', 'Show more');
+          more.append(next);
+          sublist.append(more);
+        }
+        if (node.failed) caption('treeUnavailable', 'File or folder unavailable', sublist);
+        else if (node.truncated) caption('treeTruncated', 'Branch limit reached. Refresh to start again.', sublist);
+        if (node.sourceLimited) caption('treeSourceLimited', 'Only the first 384 KiB and up to 900 Markdown links were read.', sublist);
+        if (!node.failed && !node.more && !node.truncated && !node.sourceLimited && !node.children.length) {
+          caption('treeEmpty', 'No Markdown items', sublist);
+        }
+        item.append(sublist);
+      }
+      parent.append(item);
+    }
+
+    function show(data) {
+      if (!data || panel.hidden) return;
+      const active = list.contains(document.activeElement) ? document.activeElement.dataset : null;
+      const body = document.createElement('ul');
+      if (data.root) addNode(data.root, body, true);
+      else caption('treeUnavailable', 'File or folder unavailable', body);
+      list.replaceChildren(body);
+      if (active?.id) list.querySelector('button[data-id="' + active.id + '"][data-action="' + active.action + '"]')?.focus();
+      path.textContent = data.crumbs?.length ? '' : data.breadcrumb || '';
+      for (const [index, crumb] of (data.crumbs || []).entries()) {
+        if (index > 0) path.append(' / ');
+        const last = index === data.crumbs.length - 1;
+        const part = document.createElement(last ? 'bdi' : 'button');
+        part.textContent = crumb;
+        if (last) part.setAttribute('aria-current', 'page');
+        else { part.type = 'button'; part.dataset.depth = String(index); }
+        path.append(part);
+      }
+      back.disabled = !data.back;
+      forward.disabled = !data.forward;
+      locate.disabled = !data.root;
+    }
+
+    toggle.addEventListener('click', () => {
+      if (panel.hidden) {
+        setOpen(true);
+        panel.querySelector('select').focus();
+      } else {
+        setOpen(false);
+        sidebar.hidden = true;
+        document.getElementById('outline-toggle').setAttribute('aria-expanded', 'false');
+        send('hide');
+      }
+    });
+    document.getElementById('outline-toggle').addEventListener('click', () => {
+      if (panel.hidden) return;
+      setOpen(false);
+      sidebar.hidden = true;
+      send('hide');
+    }, { capture: true });
+    document.getElementById('outline-close').addEventListener('click', () => {
+      if (panel.hidden) return;
+      setOpen(false);
+      send('hide');
+    }, { capture: true });
+    sidebar.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || panel.hidden) return;
+      event.stopImmediatePropagation();
+      setOpen(false);
+      sidebar.hidden = true;
+      document.getElementById('outline-toggle').setAttribute('aria-expanded', 'false');
+      toggle.focus();
+      send('hide');
+    }, true);
+    path.addEventListener('click', (event) => {
+      const crumb = event.target.closest('button[data-depth]');
+      if (!crumb) return;
+      if (mode === 'folder') send('locate', crumb.dataset.depth);
+      else {
+        pendingCrumb = crumb.dataset.depth;
+        state.postMessage({ type: 'setPreferences', value: { fileNavigation: 'folder' } });
+      }
+    });
+    list.addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-action]');
+      if (button) send(button.dataset.action, button.dataset.id);
+    });
+    document.getElementById('files-refresh').addEventListener('click', () => send('refresh'));
+    back.addEventListener('click', () => send('back'));
+    forward.addEventListener('click', () => send('forward'));
+    locate.addEventListener('click', () => send('locate'));
+    choose?.addEventListener('click', () => {
+      if (sessionId) state.postMessage({ type: 'chooseTreeFolder', sessionId, generation });
+    });
+    return {
+      change(next, context, refresh) {
+        const modeChanged = Boolean(next && mode !== next);
+        if (next) mode = next;
+        locate.hidden = mode !== 'folder';
+        if (choose) choose.hidden = locate.hidden;
+        const contextChanged = context && (sessionId !== context.sessionId || generation !== context.generation);
+        if (contextChanged) {
+          sessionId = context.sessionId;
+          generation = context.generation;
+          pendingCrumb = undefined;
+          clear();
+          if (context.fileNavigationOpen) setOpen(true);
+          else if (!panel.hidden) {
+            setOpen(false);
+            sidebar.hidden = true;
+            document.getElementById('outline-toggle').setAttribute('aria-expanded', 'false');
+          }
+        } else if (modeChanged || refresh === 'resync') {
+          const crumb = pendingCrumb;
+          pendingCrumb = undefined;
+          clear();
+          if (!panel.hidden) send(mode === 'folder' && crumb !== undefined ? 'locate' : 'list', crumb);
+        } else if (refresh === 'update' && !panel.hidden) {
+          if (navigating) refreshPending = true;
+          else send('list');
+        }
+      },
+      apply(data) {
+        if (data.request !== request || data.sessionId !== sessionId || data.generation !== generation) return;
+        navigating = false;
+        list.inert = path.inert = false;
+        response = data;
+        show(response);
+        if (refreshPending) {
+          refreshPending = false;
+          if (!panel.hidden) send('list');
+        }
+      },
+      updateLanguage() { show(response); },
+    };
+  }
+
   if (typeof module === 'object' && module.exports) {
     module.exports = { fold, matchOffsets, outlineTree };
   } else {
-    globalThis.MdReaderNavigation = { createNavigation };
+    globalThis.MdReaderNavigation = { createNavigation, createFiles };
   }
 })();

@@ -23,23 +23,25 @@ function printPage({ html, dir, settings, title, css, katexCss, scriptNonce, dia
     if (size > 20_000_000) break;
     images.set(diagram.index, diagram.payload);
   }
+  const ui = settings.ui;
+  const missing = JSON.stringify(ui?.messages.unavailableImage || 'Image unavailable').replace(/</g, '\\u003c');
   let index = 0;
   const pageHtml = html.replace(/<figure class="diagram" dir="ltr">(<pre class="diagram-source">[\s\S]*?<\/pre>)<\/figure>/g, (original) => {
     const image = images.get(index++);
-    return image ? `<figure class="diagram" dir="ltr"><img src="${escapeAttribute(image)}" alt="Mermaid diagram"></figure>` : original;
+    return image ? `<figure class="diagram" dir="ltr"><img src="${escapeAttribute(image)}" alt="${escapeAttribute(ui?.messages.diagram || 'Mermaid diagram')}"></figure>` : original;
   });
   const policy = csp || `default-src 'none'; img-src file: data:; font-src file:; style-src file: 'unsafe-inline'; script-src 'nonce-${scriptNonce}'; base-uri 'none'; form-action 'none'; object-src 'none'`;
   const finish = autoPrint ? 'print()' : 'window.__mdReaderPrintReady=true';
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
+<html lang="${escapeAttribute(ui?.locale || 'en')}" dir="${ui?.dir === 'rtl' ? 'rtl' : 'ltr'}"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${String(policy).replace(/[&<>"]/g, escapeAttribute)}">
 <meta name="referrer" content="no-referrer">
 <title>${escapeAttribute(title)}</title>
 <link rel="stylesheet" href="${escapeAttribute(css)}">
 <link rel="stylesheet" href="${escapeAttribute(katexCss)}">
-</head><body data-appearance="light" style="${escapeAttribute(typography(settings))}">
+</head><body data-appearance="light" style="${escapeAttribute(typography(settings, true))}">
 <main id="content" dir="${dir === 'rtl' ? 'rtl' : 'ltr'}">${pageHtml}</main>
-<script nonce="${scriptNonce}">addEventListener('load',async()=>{await document.fonts.ready;for(const image of document.images){if(!image.naturalWidth){const fallback=document.createElement('span');fallback.className='missing-image';fallback.textContent='Image unavailable'+(image.alt?' · '+image.alt:'');image.replaceWith(fallback)}}${finish}})</script>
+<script nonce="${scriptNonce}">addEventListener('load',async()=>{await document.fonts.ready;for(const image of document.images){if(!image.naturalWidth){const fallback=document.createElement('span');fallback.className='missing-image';fallback.textContent=${missing}+(image.alt?' · '+image.alt:'');image.replaceWith(fallback)}}${finish}})</script>
 </body></html>`;
 }
 
