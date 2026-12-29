@@ -375,6 +375,60 @@ async function run() {
     await recoveryFrame.getByRole('button', { name: 'Discard recovered draft', exact: true }).click();
     await closeTabs();
 
+    // Closing and reopening a clean native TextDocument after repeated oversized Visual pastes hitting
+    // MAX_VISUAL_RECOVERY must recover the LATEST admitted draft rather than an older snapshot, and
+    // opening native Source beside the Visual tab must not discard host recovery or overwrite the file.
+    recoveryFile = vscode.Uri.file(path.join(workspace, 'recovery-oversized.md'));
+    const oversizedOriginal = '# Oversized recovery\n\nSeed paragraph\n';
+    fs.writeFileSync(recoveryFile.fsPath, oversizedOriginal);
+    await vscode.commands.executeCommand('mdReaderRtl.openViewer', recoveryFile);
+    recoveryFrame = await findWebview(browser, 'Oversized recovery');
+    await recoveryFrame.locator('#visual-mode').click();
+    await recoveryFrame.locator('#markdown-visual').getByText('Seed paragraph', { exact: true }).click();
+    const oversizedProse = recoveryFrame.locator('.ProseMirror');
+    await oversizedProse.waitFor();
+    let admittedChunks = 0;
+    for (let i = 1; i <= 5; i++) {
+      const marker = `VSIX_CHUNK_${i}_`;
+      const payload = marker + 'k'.repeat(120 * 1024 - marker.length);
+      const before = await oversizedProse.innerText();
+      await insertPlainText(oversizedProse, payload);
+      await sleep(80);
+      const after = await oversizedProse.innerText();
+      if (after !== before) {
+        admittedChunks++;
+        assert.ok(after.includes(marker));
+      } else {
+        assert.ok(!after.includes(marker));
+        break;
+      }
+    }
+    assert.ok(admittedChunks >= 3 && admittedChunks <= 4, `expected 3-4 admitted chunks, got ${admittedChunks}`);
+    await recoveryFrame.locator('#editor-pane[data-recovery-state="retained"]').waitFor({ timeout: 5000 });
+    await recoveryFrame.waitForFunction(() =>
+      window.__lastDraftSequence >= 1 && window.__lastDraftReceipt?.sequence === window.__lastDraftSequence &&
+      window.__lastDraftReceipt.retained, undefined, { timeout: 5000 });
+    const oversizedDoc = await vscode.workspace.openTextDocument(recoveryFile);
+    assert.equal(oversizedDoc.isDirty, false, 'oversized rejected Visual pastes must leave native document clean');
+    assert.equal(oversizedDoc.getText(), oversizedOriginal);
+    await recoveryFrame.getByRole('button', { name: 'Open Source', exact: true }).click();
+    await until(() => sourceBesideReader(recoveryFile), 'non-destructive Open Source beside Visual tab');
+    assert.equal(oversizedDoc.getText(), oversizedOriginal);
+    await closeTabs();
+    await sleep(350);
+
+    await vscode.commands.executeCommand('mdReaderRtl.openViewer', recoveryFile);
+    recoveryFrame = await findWebview(browser, 'Oversized recovery');
+    await recoveryFrame.getByRole('button', { name: 'Copy recovered draft', exact: true }).click({ timeout: 4500 });
+    const recoveredPayload = JSON.parse(await vscode.env.clipboard.readText());
+    assert.equal(recoveredPayload.markdown, oversizedOriginal);
+    const recoveredText = JSON.stringify(recoveredPayload.attemptedBlock);
+    assert.ok(recoveredText.includes(`VSIX_CHUNK_${admittedChunks}_`), 'must recover the latest admitted Visual snapshot');
+    assert.ok(!recoveredText.includes(`VSIX_CHUNK_${admittedChunks + 1}_`), 'rejected overflow paste must never appear');
+    assert.equal(oversizedDoc.getText(), oversizedOriginal);
+    await recoveryFrame.getByRole('button', { name: 'Discard recovered draft', exact: true }).click();
+    await closeTabs();
+
     const simultaneous = vscode.Uri.file(path.join(workspace, 'simultaneous.md'));
     fs.writeFileSync(simultaneous.fsPath, '# Shared views\n\nOriginal paragraph\n');
     await vscode.commands.executeCommand('mdReaderRtl.openViewer', simultaneous);

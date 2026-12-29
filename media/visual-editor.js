@@ -6,10 +6,14 @@ import { history, redo, undo } from 'prosemirror-history';
 import { keymap } from 'prosemirror-keymap';
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from 'prosemirror-schema-list';
 import { addColumnAfter, addRowAfter, deleteColumn, deleteRow, deleteTable, goToNextCell, tableEditing } from 'prosemirror-tables';
-import { originalCells, preservesBlockNeighbors, safeImage, safeLink, schema, serializeMarkdown, sourceBlocks } from './visual-markdown';
+import {
+  countNewlines, estimateVisualJsonSize, frontmatterLength, inspectBlockChange,
+  lineStartsCount, originalCells, safeImage, safeLink, schema, serializeMarkdown,
+  sourceBlocks, withinVisualBudget,
+} from './visual-markdown';
 import editing from '../src/editing';
 
-const { MAX_VISUAL_LENGTH } = editing;
+const { MAX_EDIT_LENGTH, MAX_VISUAL_BLOCKS, MAX_VISUAL_LENGTH, MAX_VISUAL_LINES, MAX_VISUAL_RECOVERY } = editing;
 const nodes = schema.nodes;
 const marks = schema.marks;
 const viewSerializer = DOMSerializer.fromSchema(schema);
@@ -65,13 +69,18 @@ function keyBindings() {
   };
 }
 
-export function createVisualEditor(container, onChange, onProblem, t, showPreview) {
+export function createVisualEditor(container, {
+  onChange, onProblem, onLimit, onBudgetExceeded, canRecover, t, showPreview,
+}) {
   let source = '';
   let selected;
   let view;
   let composing = false;
   let rawSelection;
+  let lastAdmittedOpaque = '';
   let blocked = false;
+  let docBlocks = 0;
+  let docLines = 1;
   const bar = document.createElement('div');
   bar.className = 'visual-formatting';
   bar.setAttribute('role', 'group');
@@ -236,15 +245,35 @@ export function createVisualEditor(container, onChange, onProblem, t, showPrevie
     const right = nextBlock?.end ?? source.length;
     const oldBlock = source.slice(selected.start, selected.end);
     const delta = replacement.length - (selected.end - selected.start);
-    if (source.length + delta > MAX_VISUAL_LENGTH) throw new Error('Visual source budget exceeded');
+    const budgetError = (message) => Object.assign(new Error(message), { budget: true });
+    if (source.length + delta > MAX_VISUAL_LENGTH) throw budgetError('Visual source budget exceeded');
     if (replacement === oldBlock) return false;
-    if (!preservesBlockNeighbors(source.slice(left, selected.start), oldBlock, replacement,
-      source.slice(selected.end, right), left === 0)) throw new Error('Changing this block would change a neighbor');
+    const fmLen = frontmatterLength(source);
+    const touchesFrontmatter = selected.start < fmLen ||
+      (left === 0 && (oldBlock.startsWith('---') || replacement.startsWith('---')));
+    let nextLines = docLines + countNewlines(replacement) - countNewlines(oldBlock);
+    let nextBlocks;
+    if (touchesFrontmatter) {
+      const candidate = before + replacement + after;
+      const budget = withinVisualBudget(candidate);
+      if (!budget) throw budgetError('Visual source budget exceeded');
+      nextLines = budget.lines;
+      nextBlocks = budget.blocks;
+    } else if (nextLines > MAX_VISUAL_LINES) {
+      throw budgetError('Visual line budget exceeded');
+    }
+    const inspected = inspectBlockChange(source.slice(left, selected.start), oldBlock, replacement,
+      source.slice(selected.end, right), left === 0);
+    if (!inspected) throw new Error('Changing this block would change a neighbor');
+    if (nextBlocks === undefined) nextBlocks = docBlocks - inspected.oldBlocks + inspected.newBlocks;
+    if (nextBlocks > MAX_VISUAL_BLOCKS) throw budgetError('Visual block budget exceeded');
     source = before + replacement + after;
     selected.end = selected.start + replacement.length;
     selected.raw = text;
     selected.prefix = prefix.length;
     selected.suffix = suffix.length;
+    docBlocks = nextBlocks;
+    docLines = nextLines;
     for (let next = selected.element.nextElementSibling; next; next = next.nextElementSibling) {
       next.block.start += delta;
       next.block.end += delta;
@@ -255,23 +284,48 @@ export function createVisualEditor(container, onChange, onProblem, t, showPrevie
   function updateOpaque(value) {
     // Source changes are explicit and do not go through the Visual serializer.
     const { start, end } = selected;
-    const next = source.slice(0, start) + value + source.slice(end);
-    if (next.length > MAX_VISUAL_LENGTH) {
-      blocked = true;
-      onProblem(value);
+    const normalized = value.replace(/\r\n?/g, '\n');
+    const next = source.slice(0, start) + normalized + source.slice(end);
+    if (normalized.includes('\0') || next.length > MAX_EDIT_LENGTH) {
+      if (rawSelection) rawSelection.value = lastAdmittedOpaque;
+      onLimit();
       return;
     }
-    const delta = value.length - (end - start);
-    selected.end = start + value.length;
-    selected.raw = value;
+    if (next.length > MAX_VISUAL_LENGTH) {
+      const attempt = normalized.length + selected.raw.length <= MAX_VISUAL_RECOVERY
+        ? canRecover({ start, end, source: selected.raw, opaqueBlock: normalized })
+        : null;
+      if (!attempt) {
+        if (rawSelection) rawSelection.value = lastAdmittedOpaque;
+        onLimit();
+        return;
+      }
+      lastAdmittedOpaque = normalized;
+      blocked = true;
+      onProblem(attempt, 'budget');
+      return;
+    }
+    const lineDelta = countNewlines(normalized) - countNewlines(selected.raw);
+    const needsFullCheck = start < frontmatterLength(source) || start === 0 ||
+      docLines + lineDelta > MAX_VISUAL_LINES || normalized.includes('\n') || selected.raw.includes('\n');
+    const budget = needsFullCheck ? withinVisualBudget(next) : { blocks: docBlocks, lines: docLines + lineDelta };
+    const delta = normalized.length - (end - start);
+    selected.end = start + normalized.length;
+    selected.raw = normalized;
+    lastAdmittedOpaque = normalized;
     source = next;
     for (let entry = selected.element.nextElementSibling; entry; entry = entry.nextElementSibling) {
       entry.block.start += delta;
       entry.block.end += delta;
     }
+    if (budget) {
+      docBlocks = budget.blocks;
+      docLines = budget.lines;
+    }
     blocked = false;
     onProblem(null);
     onChange(source);
+    if (!budget) onBudgetExceeded();
   }
 
   function activateOpaque(entry) {
@@ -280,7 +334,22 @@ export function createVisualEditor(container, onChange, onProblem, t, showPrevie
     const textarea = document.createElement('textarea');
     textarea.dir = 'auto';
     textarea.value = selected.raw;
+    lastAdmittedOpaque = selected.raw;
     textarea.setAttribute('aria-label', t('editorOpaque'));
+    textarea.addEventListener('paste', (event) => {
+      const text = event.clipboardData?.getData('text/plain');
+      if (typeof text !== 'string') return;
+      const normalized = text.replace(/\r\n?/g, '\n');
+      const selStart = textarea.selectionStart ?? textarea.value.length;
+      const selEnd = textarea.selectionEnd ?? textarea.value.length;
+      const candidateVal = textarea.value.slice(0, selStart) + normalized + textarea.value.slice(selEnd);
+      const candidateSourceLen = source.length - (selected.end - selected.start) + candidateVal.length;
+      if (normalized.includes('\0') || candidateSourceLen > MAX_EDIT_LENGTH ||
+          (candidateSourceLen > MAX_VISUAL_LENGTH && candidateVal.length + selected.raw.length > MAX_VISUAL_RECOVERY)) {
+        event.preventDefault();
+        onLimit();
+      }
+    });
     textarea.addEventListener('compositionstart', () => { composing = true; });
     textarea.addEventListener('compositionend', () => {
       composing = false;
@@ -304,7 +373,10 @@ export function createVisualEditor(container, onChange, onProblem, t, showPrevie
       const prior = selected.element;
       if (rawSelection && selected.raw !== selected.originalRaw) {
         const target = entry.block;
-        if (!drawBlocks()) return;
+        if (!drawBlocks()) {
+          onBudgetExceeded();
+          return;
+        }
         entry = target.append ? blocks.lastElementChild : [...blocks.children].find(({ block }) =>
           !block.append && block.start <= target.start && target.start < block.end);
       } else {
@@ -351,27 +423,45 @@ export function createVisualEditor(container, onChange, onProblem, t, showPrevie
       handlePaste(editor, event) {
         const text = event.clipboardData?.getData('text/plain');
         event.preventDefault();
-        if (text && text.length <= MAX_VISUAL_LENGTH && !text.includes('\0')) {
-          editor.dispatch(editor.state.tr.insertText(text.replace(/\r\n?/g, '\n')));
+        if (!text || text.includes('\0')) return true;
+        const normalized = text.replace(/\r\n?/g, '\n');
+        if (normalized.length > MAX_VISUAL_LENGTH) {
+          onLimit();
+          return true;
         }
+        editor.dispatch(editor.state.tr.insertText(normalized));
         return true;
       },
       handleDrop(_editor, event) { event.preventDefault(); event.stopPropagation(); return true; },
       dispatchTransaction(transaction) {
-        view.updateState(view.state.apply(transaction));
-        if (transaction.docChanged) {
-          const doc = view.state.doc;
-          try {
-            const original = doc.eq(selected.originalDoc);
-            const text = original ? selected.originalRaw : serializeMarkdown(doc, selected.cells);
-            const changed = updateBlock(text, original);
-            blocked = false;
-            onProblem(null);
-            if (changed) onChange(source);
-          } catch {
-            blocked = true;
-            onProblem(JSON.stringify({ start: selected.start, source: selected.raw, visualBlock: doc.toJSON() }, null, 2));
+        const nextState = view.state.apply(transaction);
+        if (!transaction.docChanged) {
+          view.updateState(nextState);
+          refreshToolbar();
+          return;
+        }
+        const doc = nextState.doc;
+        try {
+          const original = doc.eq(selected.originalDoc);
+          const text = original ? selected.originalRaw : serializeMarkdown(doc, selected.cells);
+          const changed = updateBlock(text, original);
+          view.updateState(nextState);
+          blocked = false;
+          onProblem(null);
+          if (changed) onChange(source);
+        } catch (error) {
+          const estimated = estimateVisualJsonSize(doc, selected.raw, MAX_VISUAL_RECOVERY);
+          const attempt = estimated <= MAX_VISUAL_RECOVERY
+            ? canRecover({ start: selected.start, end: selected.end, source: selected.raw, visualBlock: doc.toJSON() })
+            : null;
+          if (!attempt) {
+            onLimit();
+            refreshToolbar();
+            return;
           }
+          view.updateState(nextState);
+          blocked = true;
+          onProblem(attempt, error?.budget ? 'budget' : 'unrepresentable');
         }
         refreshToolbar();
       },
@@ -425,13 +515,13 @@ export function createVisualEditor(container, onChange, onProblem, t, showPrevie
     return { start: source.length, end: source.length, raw: '', append: true, doc: nodes.doc.createAndFill() };
   }
 
-  function drawBlocks() {
+  function renderModels(models) {
     view?.destroy();
     view = selected = rawSelection = null;
     sourceNotice.hidden = true;
     blocks.replaceChildren();
-    const models = sourceBlocks(source);
-    if (!models) return false;
+    docBlocks = models.length;
+    docLines = lineStartsCount(source);
     const fragment = document.createDocumentFragment();
     for (const block of models) fragment.append(createBlock(block));
     fragment.append(createBlock(appendBlock()));
@@ -439,15 +529,23 @@ export function createVisualEditor(container, onChange, onProblem, t, showPrevie
     return true;
   }
 
+  function drawBlocks() {
+    const models = sourceBlocks(source);
+    if (!models) return false;
+    return renderModels(models);
+  }
+
   updateLabels();
   return {
     get composing() { return composing; },
     setSource(next, force = false) {
-      if (next === source && blocks.childElementCount && !force) return true;
+      if (next === source && blocks.childElementCount && !force && !blocked) return true;
+      const models = sourceBlocks(next);
+      if (!models) return false;
       if (modal.open) modal.close();
       source = next;
       composing = blocked = false;
-      return drawBlocks();
+      return renderModels(models);
     },
     updateLabels,
   };

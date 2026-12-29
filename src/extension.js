@@ -239,6 +239,8 @@ class Provider {
     let editorSession;
     let lastAck;
     let lastSaveResult;
+    let activeEditRequest = null;
+    let activeSaveRequest = null;
     let saving = false;
     const editorAvailable = document.uri.scheme === 'file' && MARKDOWN_FILE.test(document.uri.fsPath);
     const tellEditor = (data) => {
@@ -258,6 +260,7 @@ class Provider {
       editorSession.owner = null;
       if (!editorSession.draft && !editorSession.applying) this.visualSessions.delete(editorSession.id);
       editorSession = lastAck = lastSaveResult = null;
+      activeEditRequest = activeSaveRequest = null;
       publishRecovery();
     };
     const reportEditor = (name) => tellEditor({
@@ -274,8 +277,8 @@ class Provider {
       });
     };
     const acknowledge = (message, accepted) => {
-      lastAck = { request: message.request, accepted };
-      editorState(lastAck);
+      lastAck = { session: message.session, request: message.request, accepted };
+      editorState({ request: message.request, accepted });
     };
     const applyEditorChange = async (message) => {
       const session = editorSession;
@@ -300,6 +303,7 @@ class Provider {
       let accepted = false;
       this.editingDocuments.add(key);
       session.applying = true;
+      activeEditRequest = message.request;
       try {
         accepted = await vscode.workspace.applyEdit(edit) &&
           normalizeSource(document.getText()) === proposed;
@@ -308,6 +312,7 @@ class Provider {
       } finally {
         this.editingDocuments.delete(key);
         session.applying = false;
+        if (activeEditRequest === message.request) activeEditRequest = null;
         if (accepted && session.draft?.value === proposed && !session.draft.attempt) session.draft = null;
         if (editorSession === session) acknowledge(message, accepted);
         else if (!session.draft) this.visualSessions.delete(session.id);
@@ -368,7 +373,7 @@ class Provider {
       this.pruneFileSessions();
       if (panel.active) {
         update(true);
-        editorState(lastAck ?? {});
+        editorState(lastAck && lastAck.session === editorSession?.id ? { request: lastAck.request, accepted: lastAck.accepted } : {});
         showRecovery();
       }
       else item.files = null;
@@ -424,7 +429,7 @@ class Provider {
             if (allowedLinks.has(message.href)) await this.openLink(resolve, message.href, panel, document, root);
             break;
           case 'editSource':
-            if (editorBusy()) { reportEditor('editorPending'); break; }
+            if (this.editingDocuments.has(key) || saving) { reportEditor('editorPending'); break; }
             await editSource(document.uri);
             break;
           case 'editorMode':
@@ -470,8 +475,9 @@ class Provider {
           case 'editorRecover': {
             const recovered = recoverable();
             if (!recovered || recovered.id !== message.session) break;
-            const { value, attempt } = recovered.draft;
-            const content = attempt ? JSON.stringify({ markdown: value, attemptedBlock: attempt }, null, 2) : value;
+            const { buildRecoveryPayload } = require('./editing');
+            const { value, attempt, revision } = recovered.draft;
+            const content = buildRecoveryPayload({ session: recovered.id, revision, markdown: value, attempt });
             if (message.action === 'copy') await vscode.env.clipboard.writeText(content);
             else if (message.action === 'open') {
               const buffer = await vscode.workspace.openTextDocument({ content, language: attempt ? 'json' : 'markdown' });
@@ -489,6 +495,7 @@ class Provider {
             let result = 'stale';
             if (editorSession?.id === message.session && document.version === message.revision && !editorBusy() && !saving) {
               saving = true;
+              activeSaveRequest = message.request;
               try {
                 const saved = await document.save();
                 result = saved || !document.isDirty ? 'saved' : 'failed';
@@ -496,6 +503,7 @@ class Provider {
                 result = 'failed';
               } finally {
                 saving = false;
+                if (activeSaveRequest === message.request) activeSaveRequest = null;
               }
             }
             editorState();
@@ -504,19 +512,41 @@ class Provider {
             break;
           }
           case 'editorSync':
-            if (editorSession?.id !== message.session) break;
-            if (message.editRequest && !editorSession.applying) {
-              editorState(lastAck?.request === message.editRequest ? lastAck : { request: message.editRequest, accepted: false });
+            if (editorSession?.id !== message.session) {
+              tellEditor({ type: 'editorSyncStatus', session: message.session, state: 'stale' });
+              break;
             }
-            if (message.saveRequest && !saving) {
-              const result = lastSaveResult?.session === message.session && lastSaveResult.request === message.saveRequest ?
-                lastSaveResult.result : 'stale';
-              tellEditor({ type: 'editorSaveResult', session: message.session, request: message.saveRequest, result });
+            if (message.editRequest) {
+              if (editorSession.applying && activeEditRequest === message.editRequest) {
+                tellEditor({ type: 'editorSyncStatus', session: message.session, editRequest: message.editRequest, state: 'pending' });
+              } else {
+                const matched = lastAck?.session === message.session && lastAck.request === message.editRequest;
+                editorState(matched ? { request: lastAck.request, accepted: lastAck.accepted } : { request: message.editRequest, accepted: false });
+              }
+            }
+            if (message.saveRequest) {
+              if (saving && activeSaveRequest === message.saveRequest) {
+                tellEditor({ type: 'editorSyncStatus', session: message.session, saveRequest: message.saveRequest, state: 'pending' });
+              } else {
+                const result = lastSaveResult?.session === message.session && lastSaveResult.request === message.saveRequest ?
+                  lastSaveResult.result : 'stale';
+                tellEditor({ type: 'editorSaveResult', session: message.session, request: message.saveRequest, result });
+              }
             }
             break;
-          case 'editorCopyDraft':
-            if (editorSession?.id === message.session) await vscode.env.clipboard.writeText(message.value);
+          case 'editorCopyDraft': {
+            let ok = false;
+            if (editorSession?.id === message.session) {
+              try {
+                await vscode.env.clipboard.writeText(message.value);
+                ok = true;
+              } catch {
+                ok = false;
+              }
+            }
+            tellEditor({ type: 'editorCopyResult', session: message.session, request: message.request, ok });
             break;
+          }
           case 'print':
             if (!editorBusy() && cache && message.revision === cache.version && cache.version === document.version && lastSettings) {
               await this.print(document, resolve, message.diagrams, lastSettings);

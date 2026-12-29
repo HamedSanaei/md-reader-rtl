@@ -5,11 +5,9 @@ import policy from '../src/policy';
 import editing from '../src/editing';
 
 const { classifyLink, isRasterPath } = policy;
-const { MAX_VISUAL_LENGTH } = editing;
-const MAX_VISUAL_BLOCKS = 512;
-const MAX_VISUAL_LINES = 8192;
-const MAX_BLOCK_LENGTH = 32 * 1024;
-const MAX_BLOCK_TOKENS = 4096;
+const {
+  MAX_VISUAL_LENGTH, MAX_VISUAL_RECOVERY, MAX_VISUAL_BLOCKS, MAX_VISUAL_LINES, MAX_BLOCK_LENGTH, MAX_BLOCK_TOKENS,
+} = editing;
 const parser = new MarkdownIt({ html: true, linkify: true });
 parser.validateLink = (url) => Boolean(classifyLink(url));
 const safeUrl = (url) => typeof url === 'string' && url.length <= 4096 &&
@@ -214,6 +212,20 @@ function toDocument(raw, tokens) {
   }
 }
 
+export function countNewlines(text) {
+  let count = 0;
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) count++;
+  return count;
+}
+
+export function frontmatterLength(source) {
+  return (/^---\n[\s\S]*?\n---[ \t]*(?:\n|$)/.exec(source)?.[0] || '').length;
+}
+
+export function lineStartsCount(source) {
+  return 1 + countNewlines(source.slice(frontmatterLength(source)));
+}
+
 function blockRanges(source, documentStart = true) {
   if (source.length > MAX_VISUAL_LENGTH) return null;
   const blocks = [];
@@ -222,7 +234,7 @@ function blockRanges(source, documentStart = true) {
     const raw = source.slice(start, end);
     if (raw.trim()) blocks.push({ start, end, raw, editable });
   };
-  const frontmatter = documentStart ? /^---\n[\s\S]*?\n---[ \t]*(?:\n|$)/.exec(source)?.[0] || '' : '';
+  const frontmatter = documentStart ? source.slice(0, frontmatterLength(source)) : '';
   emit(0, frontmatter.length, false);
   const rest = source.slice(frontmatter.length);
   const offsets = [frontmatter.length];
@@ -251,26 +263,96 @@ function blockRanges(source, documentStart = true) {
   return blocks;
 }
 
+export function withinVisualBudget(source) {
+  if (typeof source !== 'string' || source.length > MAX_VISUAL_LENGTH) return null;
+  const ranges = blockRanges(source, true);
+  if (!ranges) return null;
+  return { blocks: ranges.length, lines: lineStartsCount(source) };
+}
+
 export function sourceBlocks(source) {
   return blockRanges(source)?.map(({ editable, ...range }) => ({ ...range, doc: editable ? toDocument(range.raw) : null })) ?? null;
 }
 
-export function preservesBlockNeighbors(before, oldBlock, replacement, after, documentStart) {
-  if (!before && !after) return true;
-  const unchanged = (part) => {
+export function inspectBlockChange(before, oldBlock, replacement, after, documentStart) {
+  const measure = (part) => {
     const ranges = blockRanges(before + part + after, documentStart);
     if (!ranges) return null;
     const end = before.length + part.length;
     const neighbors = [];
+    let inside = 0;
     for (const range of ranges) {
       if (range.end <= before.length) neighbors.push([range.start, range.end]);
       else if (range.start >= end) neighbors.push([range.start - part.length, range.end - part.length]);
       else if (range.start < before.length || range.end > end) return null;
+      else inside++;
     }
-    return JSON.stringify(neighbors);
+    return { neighbors: JSON.stringify(neighbors), inside };
   };
-  const oldNeighbors = unchanged(oldBlock);
-  return oldNeighbors !== null && oldNeighbors === unchanged(replacement);
+  const oldMeasure = measure(oldBlock);
+  const nextMeasure = measure(replacement);
+  if (!oldMeasure || !nextMeasure) return null;
+  if ((before || after) && oldMeasure.neighbors !== nextMeasure.neighbors) return null;
+  return { oldBlocks: oldMeasure.inside, newBlocks: nextMeasure.inside };
+}
+
+export function preservesBlockNeighbors(before, oldBlock, replacement, after, documentStart) {
+  if (!before && !after) return true;
+  return inspectBlockChange(before, oldBlock, replacement, after, documentStart) !== null;
+}
+
+function jsonStringLowerBound(text, budget) {
+  let size = 2;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 34 || code === 92 || code === 10 || code === 13 || code === 9) size += 2;
+    else if (code < 32) size += 6;
+    else size += 1;
+    if (size > budget) return Infinity;
+  }
+  return size;
+}
+
+export function estimateVisualJsonSize(doc, sourceSnippet = '', limit = MAX_VISUAL_RECOVERY) {
+  if (!doc || doc.content.size > limit) return Infinity;
+  let total = 32 + jsonStringLowerBound(sourceSnippet, limit);
+  if (total > limit) return Infinity;
+  let nodeCount = 0;
+  const walk = (node) => {
+    nodeCount++;
+    if (nodeCount > MAX_BLOCK_TOKENS) { total = Infinity; return; }
+    total += 12;
+    if (total > limit) { total = Infinity; return; }
+    if (node.attrs) {
+      for (const value of Object.values(node.attrs)) {
+        if (typeof value === 'string') total += jsonStringLowerBound(value, limit - total);
+        if (total > limit) { total = Infinity; return; }
+      }
+    }
+    if (node.marks?.length) {
+      for (const mark of node.marks) {
+        total += 12;
+        if (mark.attrs) {
+          for (const value of Object.values(mark.attrs)) {
+            if (typeof value === 'string') total += jsonStringLowerBound(value, limit - total);
+            if (total > limit) { total = Infinity; return; }
+          }
+        }
+        if (total > limit) { total = Infinity; return; }
+      }
+    }
+    if (node.isText) {
+      total += jsonStringLowerBound(node.text || '', limit - total);
+      if (total > limit) total = Infinity;
+      return;
+    }
+    for (let i = 0; i < node.childCount; i++) {
+      walk(node.child(i));
+      if (total > limit) return;
+    }
+  };
+  walk(doc);
+  return total;
 }
 
 function repeatFence(text, minimum, symbol) {

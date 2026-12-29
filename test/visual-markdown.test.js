@@ -11,7 +11,10 @@ const bundle = buildSync({
 }).outputFiles[0].text;
 const fixture = { exports: {} };
 new Function('module', 'exports', bundle)(fixture, fixture.exports);
-const { originalCells, preservesBlockNeighbors, schema, sourceBlocks, serializeMarkdown } = fixture.exports;
+const {
+  estimateVisualJsonSize, inspectBlockChange, originalCells, preservesBlockNeighbors,
+  schema, sourceBlocks, serializeMarkdown, withinVisualBudget,
+} = fixture.exports;
 
 const paragraph = (...children) => schema.nodes.paragraph.create(null, children);
 const document = (...children) => schema.nodes.doc.createChecked(null, children);
@@ -79,4 +82,22 @@ test('representable Markdown in isolation cannot silently join an unrelated list
   assert.equal(preservesBlockNeighbors('', 'paragraph', '- new item', '\n\n- existing item', true), false);
   assert.equal(preservesBlockNeighbors('', '# heading', 'paragraph', '\nnext', true), false);
   assert.equal(preservesBlockNeighbors('', '# heading', 'paragraph\n', '\nnext', true), true);
+});
+
+test('in-session budget helpers enforce exact block, line, and pre-serialization recovery bounds', () => {
+  const exact512 = Array.from({ length: 512 }, (_, i) => `P${i}`).join('\n\n');
+  assert.deepEqual(withinVisualBudget(exact512), { blocks: 512, lines: 1023 });
+  assert.equal(withinVisualBudget(exact512 + '\n\nP512'), null);
+
+  const exact8192Lines = '```\n' + 'a\n'.repeat(8190) + '```';
+  assert.deepEqual(withinVisualBudget(exact8192Lines), { blocks: 1, lines: 8192 });
+  assert.equal(withinVisualBudget('```\n' + 'a\n'.repeat(8191) + '```'), null);
+
+  assert.deepEqual(inspectBlockChange('', 'Alpha', 'Alpha\n\nBeta', '', true), { oldBlocks: 1, newBlocks: 2 });
+  assert.deepEqual(inspectBlockChange('Last', '', '\n\nAppended', '', false), { oldBlocks: 0, newBlocks: 1 });
+
+  const manyParagraphs = document(...Array.from({ length: 4200 }, () => paragraph(schema.text('x'))));
+  assert.equal(estimateVisualJsonSize(manyParagraphs, ''), Infinity);
+  const smallDoc = document(paragraph(schema.text('hello "world"')));
+  assert.ok(estimateVisualJsonSize(smallDoc, 'hello') < 256);
 });

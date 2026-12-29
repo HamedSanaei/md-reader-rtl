@@ -1,6 +1,9 @@
 import editing from '../src/editing';
 
-const { applyChange, MAX_VISUAL_LENGTH, minimalChange, normalizeSource, validEditorMessage } = editing;
+const {
+  applyChange, buildRecoveryPayload, MAX_VISUAL_LENGTH, MAX_VISUAL_RECOVERY,
+  minimalChange, normalizeSource, validEditorMessage,
+} = editing;
 
 export function createEditor({ host, content, t, notify, openSource }) {
   const pane = document.getElementById('editor-pane');
@@ -15,9 +18,14 @@ export function createEditor({ host, content, t, notify, openSource }) {
   let counter = 0;
   let sequence = 0;
   let attempt = null;
+  let attemptReason = 'unrepresentable';
+  let limitReached = false;
+  let pendingSourceFallback = false;
+  let copyPending = null;
   let replyTimer;
   let deliveryPending = false;
   let receivedSequence = 0;
+  let draftReceiptState = 'idle';
   const labels = [];
   const paragraph = (className) => {
     const element = document.createElement('p');
@@ -41,16 +49,17 @@ export function createEditor({ host, content, t, notify, openSource }) {
     updateLayout();
   });
   const copy = button('editorCopyDraft', copyDraft);
-  const fallback = button('editorCopyAndSource', () => {
-    copyDraft();
-    loadCurrent();
-    openSource();
-  });
+  const fallback = button('editorOpenSource', openSourceFallback);
+  const retrySync = button('editorRetrySync', syncNow);
   const reload = button('editorUseCurrent', () => {
     loadCurrent();
   });
   const note = paragraph('editor-status');
   note.setAttribute('role', 'status');
+  const recoveryStatus = paragraph('editor-status');
+  recoveryStatus.id = 'editor-recovery-status';
+  recoveryStatus.setAttribute('role', 'status');
+  recoveryStatus.hidden = true;
   const raw = document.createElement('textarea');
   raw.id = 'markdown-source';
   raw.dir = 'auto';
@@ -65,7 +74,7 @@ export function createEditor({ host, content, t, notify, openSource }) {
   });
   const visualPane = document.createElement('div');
   visualPane.id = 'markdown-visual';
-  pane.append(toolbar, note, raw, visualPane);
+  pane.append(toolbar, note, recoveryStatus, raw, visualPane);
 
   function send(message) {
     try {
@@ -77,19 +86,85 @@ export function createEditor({ host, content, t, notify, openSource }) {
     }
   }
 
+  function syncNow() {
+    if (!session || (!inflight && !saveIntent?.request)) return;
+    clearTimeout(replyTimer);
+    const ok = send({
+      type: 'editorSync',
+      session,
+      editRequest: inflight?.request,
+      saveRequest: saveIntent?.request,
+    });
+    deliveryPending = true;
+    updateLayout();
+    notify(t(ok ? 'editorPending' : 'editorDeliveryFailed'));
+  }
+
   function expectReply() {
     clearTimeout(replyTimer);
-    if (!inflight && !saveIntent?.request) return;
+    if (!inflight && !saveIntent?.request) {
+      deliveryPending = false;
+      return;
+    }
     replyTimer = setTimeout(() => {
-      send({ type: 'editorSync', session, editRequest: inflight?.request, saveRequest: saveIntent?.request });
-      deliveryPending = true;
-      updateLayout();
-      notify(t('editorPending'));
+      if (!session || (!inflight && !saveIntent?.request)) return;
+      syncNow();
     }, 5000);
   }
 
+  function recoveryPayload() {
+    return buildRecoveryPayload({ session, revision, markdown: draft, attempt });
+  }
+
+  function canRecoverAttempt(attemptObj) {
+    try {
+      const encoded = JSON.stringify(attemptObj);
+      if (encoded.length > MAX_VISUAL_RECOVERY) return null;
+      const full = buildRecoveryPayload({ session, revision, markdown: draft, attempt: attemptObj });
+      if (full.length > MAX_VISUAL_RECOVERY) return null;
+      return encoded;
+    } catch {
+      return null;
+    }
+  }
+
   function copyDraft() {
-    send({ type: 'editorCopyDraft', session, value: attempt ?? draft });
+    if (!session) return;
+    const value = recoveryPayload();
+    const request = ++counter;
+    const message = { type: 'editorCopyDraft', session, request, value };
+    if (!validEditorMessage(message)) {
+      notify(t('editorCopyFailed'));
+      return;
+    }
+    copyPending = { request };
+    if (!send(message)) {
+      copyPending = null;
+      notify(t('editorCopyFailed'));
+    }
+  }
+
+  function copyResult(data) {
+    if (data.session !== session || !copyPending || data.request !== copyPending.request) return;
+    copyPending = null;
+    notify(t(data.ok ? 'editorCopied' : 'editorCopyFailed'));
+  }
+
+  function openSourceFallback() {
+    if (inflight) {
+      notify(t('editorPending'));
+      return;
+    }
+    // Opening Source never discards recovery snapshots or overwrites newer native Source.
+    if (host.isDesktop) {
+      mode = 'raw';
+      replaceSurface();
+      raw.focus();
+      updateLayout();
+      openSource();
+    } else {
+      openSource();
+    }
   }
 
   function loadCurrent() {
@@ -97,7 +172,13 @@ export function createEditor({ host, content, t, notify, openSource }) {
     draft = current;
     conflicting = false;
     attempt = null;
-    if (!host.isDesktop) send({ type: 'editorDiscardDraft', session });
+    attemptReason = 'unrepresentable';
+    limitReached = false;
+    pendingSourceFallback = false;
+    if (!host.isDesktop) {
+      send({ type: 'editorDiscardDraft', session });
+      draftReceiptState = 'idle';
+    }
     replaceSurface(true);
     updateLayout();
   }
@@ -111,46 +192,91 @@ export function createEditor({ host, content, t, notify, openSource }) {
   }
 
   function updateLayout() {
-    const editing = mode !== 'reader';
-    pane.hidden = !editing;
+    const editingMode = mode !== 'reader';
+    pane.hidden = !editingMode;
     pane.inert = Boolean(freeze);
+    pane.dataset.recoveryState = draftReceiptState;
     pane.setAttribute('aria-busy', String(Boolean(inflight || saveIntent || composing || visual?.composing)));
     raw.hidden = mode !== 'raw';
+    raw.readOnly = Boolean(attempt);
     visualPane.hidden = mode !== 'visual';
-    if (session) content.hidden = editing && !enabledPreview;
-    pane.parentElement.classList.toggle('editing-layout', editing);
-    pane.parentElement.classList.toggle('editor-split', editing && enabledPreview);
+    if (session) content.hidden = editingMode && !enabledPreview;
+    pane.parentElement.classList.toggle('editing-layout', editingMode);
+    pane.parentElement.classList.toggle('editor-split', editingMode && enabledPreview);
     preview.setAttribute('aria-pressed', String(enabledPreview));
     save.disabled = !session || Boolean(freeze || saveIntent) || conflicting || Boolean(attempt) || diskConflict;
     if (saveAs) saveAs.disabled = !session || Boolean(freeze || saveIntent) || conflicting || Boolean(attempt);
     reload.hidden = !conflicting && !attempt;
-    copy.hidden = reload.hidden && !deliveryPending;
-    reload.disabled = fallback.disabled = Boolean(inflight);
-    fallback.hidden = !attempt;
+    copy.hidden = reload.hidden && !deliveryPending && draftReceiptState !== 'failed' && !limitReached;
+    retrySync.hidden = !deliveryPending;
+    retrySync.disabled = !session || (!inflight && !saveIntent?.request);
+    reload.disabled = Boolean(inflight);
+    fallback.hidden = !attempt && !limitReached;
+    fallback.disabled = Boolean(inflight);
     note.textContent = t(conflicting ? 'editorStale' : diskConflict ? 'editorConflict' :
-      attempt ? 'editorUnrepresentable' : (dirty || draft !== current) ? 'editorUnsaved' : 'editorReady');
+      attempt ? (attemptReason === 'budget' ? 'editorVisualBudget' : 'editorUnrepresentable') :
+      limitReached ? 'editorRecoveryLimit' :
+      (dirty || draft !== current) ? 'editorUnsaved' : 'editorReady');
+    const recoveryKey = {
+      awaiting: 'editorRecoveryAwaiting',
+      retained: 'editorRecoveryRetained',
+      failed: 'editorRecoveryFailed',
+    }[draftReceiptState];
+    recoveryStatus.hidden = !recoveryKey;
+    recoveryStatus.textContent = recoveryKey ? t(recoveryKey) : '';
     modes.forEach((control) => control.setAttribute('aria-pressed', String(control.dataset.editMode === mode)));
   }
 
   function replaceSurface(force = false) {
     if (raw.value !== draft) raw.value = draft;
-    if (mode === 'visual' && visual && !visual.setSource(draft, force)) sourceFallback();
+    if (visual && (mode === 'visual' || force)) {
+      const ok = visual.setSource(draft, force);
+      if (mode === 'visual' && !ok) requestSourceFallback();
+    }
   }
 
   function sourceFallback() {
-    mode = 'reader';
-    openSource();
+    pendingSourceFallback = false;
+    if (host.isDesktop) {
+      mode = 'raw';
+      replaceSurface();
+      raw.hidden = false;
+      pane.hidden = false;
+      raw.focus();
+      openSource();
+    } else {
+      mode = 'reader';
+      openSource();
+    }
     notify(t('editorVisualBudget'));
     updateLayout();
   }
 
+  function requestSourceFallback() {
+    notify(t('editorVisualBudget'));
+    if (inflight || composing || visual?.composing) {
+      pendingSourceFallback = true;
+      updateLayout();
+      return;
+    }
+    sourceFallback();
+  }
+
   async function showVisual() {
-    if (draft.length > MAX_VISUAL_LENGTH) return sourceFallback();
+    if (draft.length > MAX_VISUAL_LENGTH) return requestSourceFallback();
     if (!visualImport) {
       visualImport = import('./visual-editor').then(({ createVisualEditor }) => {
-        visual = createVisualEditor(visualPane, changed, visualProblem, t, () => {
-          enabledPreview = true;
-          updateLayout();
+        visual = createVisualEditor(visualPane, {
+          onChange: changed,
+          onProblem: visualProblem,
+          onLimit: visualLimit,
+          onBudgetExceeded: requestSourceFallback,
+          canRecover: canRecoverAttempt,
+          t,
+          showPreview: () => {
+            enabledPreview = true;
+            updateLayout();
+          },
         });
         return visual;
       }).catch(() => {
@@ -162,12 +288,13 @@ export function createEditor({ host, content, t, notify, openSource }) {
     const view = await visualImport;
     if (mode === 'visual') {
       if (!view) { mode = 'reader'; updateLayout(); }
-      else if (!view.setSource(draft)) sourceFallback();
+      else if (!view.setSource(draft)) requestSourceFallback();
     }
   }
 
   function changed(text) {
     draft = normalizeSource(text);
+    limitReached = false;
     rememberDraft();
     updateLayout();
     flush();
@@ -176,18 +303,34 @@ export function createEditor({ host, content, t, notify, openSource }) {
   function rememberDraft() {
     if (!session || host.isDesktop) return;
     const message = { type: 'editorDraft', session, revision, sequence: ++sequence, value: draft, attempt: attempt ?? undefined };
-    if (validEditorMessage(message)) send(message);
-    else notify(t('editorDeliveryFailed'));
+    if (!validEditorMessage(message)) {
+      draftReceiptState = 'failed';
+      notify(t('editorRecoveryFailed'));
+      return;
+    }
+    if (send(message)) {
+      draftReceiptState = 'awaiting';
+    } else {
+      draftReceiptState = 'failed';
+    }
   }
 
-  function visualProblem(problem) {
+  function visualProblem(problem, reason = 'unrepresentable') {
     const hadProblem = Boolean(attempt);
     attempt = problem;
+    attemptReason = problem ? reason : 'unrepresentable';
+    if (!problem) limitReached = false;
     if (!hadProblem && !problem) return;
     rememberDraft();
     if (problem && saveIntent && !saveIntent.request) cancelSave();
     updateLayout();
     if (problem) finishFreeze(false);
+  }
+
+  function visualLimit() {
+    limitReached = true;
+    updateLayout();
+    notify(t('editorRecoveryLimit'));
   }
 
   function settled() {
@@ -216,6 +359,7 @@ export function createEditor({ host, content, t, notify, openSource }) {
       else {
         inflight = null;
         conflicting = true;
+        pendingSourceFallback = false;
         cancelSave();
         finishFreeze(false);
         updateLayout();
@@ -255,18 +399,39 @@ export function createEditor({ host, content, t, notify, openSource }) {
   function saveResult(data) {
     if (data.session !== session || !saveIntent || saveIntent.request !== data.request) return;
     saveIntent = null;
-    deliveryPending = false;
     expectReply();
     const message = { saved: 'editorSaved', failed: 'editorSaveFailed', stale: 'editorSaveStale', exists: 'editorSaveExists' }[data.result];
     if (message) notify(t(message));
     updateLayout();
   }
 
+  function syncStatus(data) {
+    if (data.session !== session) return;
+    if (data.state === 'pending') {
+      const matchesEdit = data.editRequest && inflight?.request === data.editRequest;
+      const matchesSave = data.saveRequest && saveIntent?.request === data.saveRequest;
+      if (!matchesEdit && !matchesSave) return;
+      deliveryPending = true;
+      updateLayout();
+      notify(t('editorPending'));
+    } else if (data.state === 'stale') {
+      clearTimeout(replyTimer);
+      inflight = null;
+      saveIntent = null;
+      deliveryPending = false;
+      pendingSourceFallback = false;
+      conflicting = true;
+      finishFreeze(false);
+      updateLayout();
+      notify(t('editorStale'));
+    }
+  }
+
   function draftReceipt(data) {
     if (data.session !== session || data.sequence <= receivedSequence) return;
     receivedSequence = data.sequence;
-    if (receivedSequence === sequence && deliveryPending) {
-      deliveryPending = false;
+    if (receivedSequence === sequence) {
+      draftReceiptState = data.retained ? 'retained' : 'idle';
       updateLayout();
     }
   }
@@ -287,6 +452,7 @@ export function createEditor({ host, content, t, notify, openSource }) {
         inflight = null;
         expectReply();
         if (draft !== current) conflicting = true;
+        pendingSourceFallback = false;
         cancelSave();
         updateLayout();
         flush();
@@ -299,15 +465,16 @@ export function createEditor({ host, content, t, notify, openSource }) {
     current = state.source;
     revision = state.revision;
     if (own) {
-      deliveryPending = false;
       if (!state.accepted || inflight.expected !== current) {
         conflicting = draft !== current;
+        if (conflicting) pendingSourceFallback = false;
       } else conflicting = false;
       inflight = null;
       expectReply();
     } else if (current !== previous) {
       if (inflight || draft !== previous || composing || visual?.composing) {
         conflicting = true;
+        pendingSourceFallback = false;
       } else {
         draft = current;
         replaceSurface();
@@ -321,24 +488,35 @@ export function createEditor({ host, content, t, notify, openSource }) {
     if (conflicting) cancelSave();
     updateLayout();
     flush();
+    if (pendingSourceFallback && settled()) sourceFallback();
   }
 
   function reset() {
     clearTimeout(replyTimer);
-    session = revision = inflight = saveIntent = freeze = null;
+    session = revision = inflight = saveIntent = freeze = copyPending = null;
     dirty = diskConflict = conflicting = enabledPreview = composing = false;
     deliveryPending = false;
+    limitReached = false;
+    pendingSourceFallback = false;
     sequence = 0;
     receivedSequence = 0;
+    draftReceiptState = 'idle';
     attempt = null;
+    attemptReason = 'unrepresentable';
     mode = 'reader';
     current = draft = '';
     raw.value = '';
+    raw.readOnly = false;
     visual?.setSource('');
     updateLayout();
   }
 
-  function canSwitch({ exporting = false, editRevision, reader = false } = {}) {
+  function canSwitch({ exporting = false, editRevision, reader = false, source = false } = {}) {
+    if (source) {
+      const ok = !composing && !visual?.composing && !inflight && !freeze && !saveIntent;
+      if (!ok) notify(t('editorPending'));
+      return ok;
+    }
     if (reader && diskConflict) {
       notify(t('editorConflict'));
       return false;
@@ -352,7 +530,7 @@ export function createEditor({ host, content, t, notify, openSource }) {
   function hostAction(data) {
     if (data.type === 'editorFlush') {
       freeze = { token: data.token, done: false };
-      if (mode === 'raw' && !composing && raw.value !== draft) changed(raw.value);
+      if (mode === 'raw' && !composing && !attempt && raw.value !== draft) changed(raw.value);
       updateLayout();
       flush();
     } else if (data.type === 'editorUnfreeze') {
@@ -371,5 +549,8 @@ export function createEditor({ host, content, t, notify, openSource }) {
     }
   });
   updateLabels();
-  return { receive, reset, canSwitch, hostAction, saveResult, draftReceipt, updateLabels, showPreview, previewUpdated: updateLayout };
+  return {
+    receive, reset, canSwitch, hostAction, saveResult, syncStatus, copyResult,
+    draftReceipt, updateLabels, showPreview, previewUpdated: updateLayout,
+  };
 }

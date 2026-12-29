@@ -913,7 +913,14 @@ function registerIpc() {
           if (!state.leaving && !state.saveAsPending && session?.id === message.session) {
             if (message.revision !== session.revision) sendEditor(state, session);
             else if (message.type === 'editorSave') result = saveEditor(state) ? 'saved' : 'failed';
-            else result = await saveEditorAs(state, session, message.revision);
+            else {
+              state.activeSaveRequest = message.request;
+              try {
+                result = await saveEditorAs(state, session, message.revision);
+              } finally {
+                if (state.activeSaveRequest === message.request) state.activeSaveRequest = null;
+              }
+            }
           }
           state.lastSaveResult = { type: 'editorSaveResult', session: message.session, request: message.request, result };
           send(state, state.lastSaveResult);
@@ -921,28 +928,47 @@ function registerIpc() {
         }
         case 'editorSync': {
           const session = state.editSession;
-          if (!session || session.id !== message.session) break;
+          if (!session || session.id !== message.session) {
+            if (message.saveRequest && state.lastSaveResult?.session === message.session &&
+                state.lastSaveResult.request === message.saveRequest) {
+              send(state, state.lastSaveResult);
+            } else {
+              send(state, { type: 'editorSyncStatus', session: message.session, state: 'stale' });
+            }
+            break;
+          }
           if (message.editRequest) {
             const previous = state.lastEditorAck;
             const accepted = previous?.session === session.id && previous.request === message.editRequest && previous.accepted;
             sendEditor(state, session, { request: message.editRequest, accepted });
           }
-          if (message.saveRequest && !state.saveAsPending) {
-            const previous = state.lastSaveResult;
-            const result = previous?.session === session.id && previous.request === message.saveRequest ? previous.result : 'stale';
-            send(state, { type: 'editorSaveResult', session: session.id, request: message.saveRequest, result });
+          if (message.saveRequest) {
+            if (state.saveAsPending && state.activeSaveRequest === message.saveRequest) {
+              send(state, { type: 'editorSyncStatus', session: session.id, saveRequest: message.saveRequest, state: 'pending' });
+            } else {
+              const previous = state.lastSaveResult;
+              const result = previous?.session === session.id && previous.request === message.saveRequest ? previous.result : 'stale';
+              send(state, { type: 'editorSaveResult', session: session.id, request: message.saveRequest, result });
+            }
           }
           break;
         }
         case 'editorFlushed':
           if (state.editorFlush?.token === message.token) state.editorFlush.finish(message.ok);
           break;
-        case 'editorCopyDraft':
+        case 'editorCopyDraft': {
+          let ok = false;
           if (state.editSession && message.session === state.editSession.id) {
-            clipboard.writeText(message.value);
-            status(state, 'copied');
+            try {
+              clipboard.writeText(message.value);
+              ok = true;
+            } catch {
+              ok = false;
+            }
           }
+          send(state, { type: 'editorCopyResult', session: message.session, request: message.request, ok });
           break;
+        }
         case 'copyCode':
           clipboard.writeText(message.value);
           status(state, 'codeCopied');

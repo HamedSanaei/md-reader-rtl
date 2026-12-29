@@ -251,6 +251,10 @@
       editorImport.then((active) => active?.receive(data));
     } else if (data.type === 'editorSaveResult') {
       editor?.saveResult(data);
+    } else if (data.type === 'editorSyncStatus') {
+      editor?.syncStatus(data);
+    } else if (data.type === 'editorCopyResult') {
+      editor?.copyResult(data);
     } else if (data.type === 'editorDraftReceipt') {
       editor?.draftReceipt(data);
     } else if (data.type === 'editorRecovery' && recovery) {
@@ -281,7 +285,7 @@
   fontUp.addEventListener('click', () => post('setFontSize', settings.fontSize + 1));
   appearance.addEventListener('change', () => post('setAppearance', appearance.value));
   if (!vscode.isDesktop) editButton.addEventListener('click', () => {
-    if (!editor || editor.canSwitch()) openSource();
+    if (!editor || editor.canSwitch({ source: true })) openSource();
   });
   for (const button of recovery?.querySelectorAll('[data-recover]') ?? []) {
     button.addEventListener('click', () => {

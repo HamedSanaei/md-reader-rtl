@@ -7,7 +7,7 @@ const { performance } = require('node:perf_hooks');
 const { test } = require('node:test');
 const { chromium } = require('playwright');
 const { shell } = require('../src/shell');
-const { applyChange, applicableChange } = require('../src/editing');
+const { applyChange, applicableChange, MAX_VISUAL_LENGTH, MAX_VISUAL_RECOVERY } = require('../src/editing');
 const { render } = require('../src/render');
 const { languagePayload } = require('../src/i18n');
 
@@ -60,6 +60,9 @@ test('lazy Source and Visual editing share revisioned text and preserve opaque M
       revision++;
       await push(state({ request: message.request, accepted: true }));
       await push(preview());
+    }
+    if (message.type === 'editorCopyDraft') {
+      await push({ type: 'editorCopyResult', session, request: message.request, ok: true });
     }
     if (message.type === 'editorSave' && message.revision === revision) {
       if (saveOutcome === 'saved') {
@@ -156,14 +159,15 @@ test('lazy Source and Visual editing share revisioned text and preserve opaque M
     await prose.locator('table').waitFor({ timeout: 2500 });
   });
   await page.locator('#markdown-visual .visual-block td').first().click();
-  await t.test('unsupported multiline cell paste leaves the canonical table and a recovery action', async () => {
+  await t.test('unsupported multiline cell paste leaves the canonical table and non-destructive recovery actions', async () => {
     const before = source;
     await prose.evaluate((element) => {
       const data = new DataTransfer();
       data.setData('text/plain', 'one\ntwo');
       element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
     });
-    await page.getByRole('button', { name: 'Copy attempted edit and open Source' }).waitFor();
+    await page.getByRole('button', { name: 'Copy draft', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Open Source', exact: true }).waitFor();
     assert.equal(source, before);
     await page.getByRole('button', { name: 'Load current text', exact: true }).click();
     await page.locator('#markdown-visual .visual-block td').first().click();
@@ -290,4 +294,525 @@ test('lazy Source and Visual editing share revisioned text and preserve opaque M
       t.diagnostic(JSON.stringify({ label, sourceBytes: Buffer.byteLength(source), ms: Math.round(performance.now() - started), heapMiB: await heapMiB() }));
     }
   });
+});
+
+test('FIX 1: end-to-end bounded Visual recovery, opaque bounds, and non-destructive copy/openSource handling', { timeout: 60_000 }, async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE || undefined, args: ['--no-sandbox'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const origin = 'http://127.0.0.1:34912';
+  const root = path.resolve(__dirname, '..');
+  const nonce = 'recovery-fixture';
+  const session = '6a1455f7-4db2-432b-82d2-2409f4c4d84c';
+  let source = '# Title\n\nIntro paragraph\n\n| A | B |\n| --- | --- |\n| one | two |\n\n~~~mermaid\nflowchart TD\nA --> B\n~~~\n';
+  let revision = 0;
+  let holdEdit = false;
+  let holdDraftReceipt = false;
+  let copyShouldFail = false;
+  let copiedPayloads = [];
+  let posted = [];
+  let latestRetainedDraft = null;
+  const push = (payload) => page.evaluate((data) => window.sendHost(data), payload);
+  const state = (extra = {}) => ({ type: 'editorState', session, revision, source, dirty: Boolean(revision), ...extra });
+  const preview = () => ({
+    type: 'render', editorAvailable: true, revision, html: '<h1>Title</h1>', dir: 'ltr', headings: [],
+    mode: 'auto', fontSize: 17, appearance: 'light', ui: languagePayload('en'),
+  });
+  await page.exposeFunction('hostMessage', async (message) => {
+    posted.push(message);
+    if (message.type === 'ready') await push(preview());
+    if (message.type === 'editorMode') await push(state({ mode: message.value }));
+    if (message.type === 'editorDraft') {
+      assert.ok(message.value.length <= MAX_VISUAL_LENGTH, 'editorDraft value must stay within MAX_VISUAL_LENGTH');
+      if (message.attempt !== undefined) {
+        assert.ok(message.attempt.length <= MAX_VISUAL_RECOVERY, 'editorDraft attempt must stay within MAX_VISUAL_RECOVERY');
+      }
+      latestRetainedDraft = message;
+      if (!holdDraftReceipt) {
+        await push({ type: 'editorDraftReceipt', session, sequence: message.sequence, retained: true });
+      }
+    }
+    if (message.type === 'editorEdit') {
+      if (holdEdit) return;
+      source = applyChange(source, message.change);
+      revision++;
+      await push(state({ request: message.request, accepted: true }));
+    }
+    if (message.type === 'editorCopyDraft') {
+      if (!copyShouldFail) copiedPayloads.push(message.value);
+      await push({ type: 'editorCopyResult', session, request: message.request, ok: !copyShouldFail });
+    }
+  });
+  await page.addInitScript(() => {
+    window.__throwNextPost = false;
+    window.MdReaderHost = {
+      isDesktop: false,
+      postMessage: (msg) => {
+        if (window.__throwNextPost) {
+          window.__throwNextPost = false;
+          throw new Error('Simulated IPC send failure');
+        }
+        return window.hostMessage(msg);
+      },
+      onMessage: (listener) => { window.sendHost = listener; },
+      getState: () => ({}),
+      setState: () => {},
+    };
+  });
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/') {
+      return route.fulfill({ contentType: 'text/html', body: shell({
+        host: 'vscode', css: '/media/viewer.css', js: '/media/viewer.js',
+        navigation: '/media/navigation.js', editor: '/dist/editor.js', nonce,
+        csp: `default-src 'none'; script-src 'nonce-${nonce}' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'`,
+      }) });
+    }
+    const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };
+    return route.fulfill({ contentType: types[path.extname(url.pathname)], body: await fs.readFile(path.join(root, url.pathname.slice(1))) });
+  });
+
+  await page.goto(origin);
+  await page.locator('#content h1').waitFor();
+  await page.locator('#visual-mode').click();
+  await page.locator('#markdown-visual .visual-block p', { hasText: 'Intro paragraph' }).click();
+  const prose = page.locator('.ProseMirror');
+  await prose.waitFor();
+
+  const pasteInto = (locator, text) => locator.evaluate((element, value) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', value);
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, text);
+
+  // 1. Single oversized paste > MAX_VISUAL_LENGTH is explicitly rejected before application (never silently truncated).
+  const initialSource = source;
+  await pasteInto(prose, 'Z'.repeat(MAX_VISUAL_LENGTH + 50));
+  await page.locator('#reader-status').getByText(/exceeds the Visual recovery limit/i).waitFor();
+  assert.equal(await prose.innerText(), 'Intro paragraph');
+  assert.equal(source, initialSource);
+
+  // 2. Repeated individually valid 120 KiB pastes stop at the recovery boundary without adopting unrecoverable growth.
+  const chunkSize = 120 * 1024;
+  let admittedCount = 0;
+  let lastAdmittedText = '';
+  for (let i = 1; i <= 5; i++) {
+    const marker = `PASTE_${i}_`;
+    const payload = marker + 'a'.repeat(chunkSize - marker.length);
+    const beforeText = await prose.innerText();
+    await pasteInto(prose, payload);
+    await page.waitForTimeout(40);
+    const afterText = await prose.innerText();
+    if (afterText !== beforeText) {
+      admittedCount++;
+      lastAdmittedText = afterText;
+      assert.ok(afterText.includes(marker), `admitted paste ${i} must never be silently truncated`);
+    } else {
+      assert.ok(!afterText.includes(marker), 'rejected paste beyond recovery cap must not mutate ProseMirror');
+      break;
+    }
+  }
+  assert.ok(admittedCount >= 3 && admittedCount <= 4, `expected 3-4 admitted 120 KiB pastes before 512 KiB cap, got ${admittedCount}`);
+  assert.equal(source, initialSource, 'canonical Markdown stays untouched');
+  assert.ok(latestRetainedDraft?.attempt?.includes(`PASTE_${admittedCount}_`), 'host retains the latest admitted draft');
+  assert.ok(!latestRetainedDraft?.attempt?.includes(`PASTE_${admittedCount + 1}_`));
+  await page.locator('#editor-pane[data-recovery-state="retained"]').waitFor();
+
+  // 3. Undo from the rejected-model boundary returns cleanly to the last valid accepted model.
+  for (let i = 0; i < admittedCount; i++) {
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  }
+  await page.waitForFunction(() => document.querySelector('.ProseMirror')?.innerText === 'Intro paragraph');
+  assert.equal(await page.getByRole('button', { name: 'Load current text', exact: true }).isHidden(), true);
+
+  // 4. Oversized opaque textarea input: within recovery cap is admitted; exceeding recovery cap is rejected without truncation.
+  await page.getByRole('button', { name: 'Edit the source of this block' }).click();
+  const opaqueBox = page.locator('#markdown-visual textarea');
+  await opaqueBox.waitFor();
+  const admittedOpaque = '~~~mermaid\n%% ' + 'M'.repeat(150 * 1024) + '\nflowchart TD\nA --> B\n~~~';
+  await opaqueBox.fill(admittedOpaque);
+  await page.locator('#editor-pane[data-recovery-state="retained"]').waitFor();
+  assert.equal(await opaqueBox.inputValue(), admittedOpaque);
+  assert.equal(source, initialSource);
+  assert.ok(latestRetainedDraft?.attempt?.includes('opaqueBlock'));
+
+  // Exceeding recovery cap restores prior admitted opaque value rather than adopting or silently truncating.
+  const tooLargeOpaque = '~~~mermaid\n%% ' + 'Q'.repeat(MAX_VISUAL_RECOVERY + 1024) + '\n~~~';
+  await opaqueBox.fill(tooLargeOpaque);
+  await page.locator('#reader-status').getByText(/exceeds the Visual recovery limit/i).waitFor();
+  assert.equal(await opaqueBox.inputValue(), admittedOpaque);
+  await page.getByRole('button', { name: 'Load current text', exact: true }).click();
+
+  // 5. Acknowledged edit + pending local edit + unrepresentable block + clipboard/delivery failure & non-destructive copy/openSource.
+  await page.locator('#markdown-visual .visual-block p', { hasText: 'Intro paragraph' }).click();
+  await prose.press('End');
+  await pasteInto(prose, ' ACKEDONE');
+  await page.waitForFunction(() => document.querySelector('.ProseMirror')?.innerText.includes('ACKEDONE'));
+  assert.match(source, /Intro paragraph ACKEDONE/);
+
+  holdEdit = true;
+  holdDraftReceipt = true;
+  await page.locator('#markdown-visual .visual-block td').first().click();
+  await prose.locator('table').waitFor();
+  await pasteInto(prose, ' PENDINGTWO');
+  await page.locator('#editor-pane[data-recovery-state="awaiting"]').waitFor();
+  assert.doesNotMatch(source, /PENDINGTWO/, 'pending edit is not yet acknowledged by host');
+
+  // Release recovery receipt for pending edit -> state transitions to retained.
+  holdDraftReceipt = false;
+  await push({ type: 'editorDraftReceipt', session, sequence: latestRetainedDraft.sequence, retained: true });
+  await page.locator('#editor-pane[data-recovery-state="retained"]').waitFor();
+
+  // Now paste multiline cell -> unrepresentable while pending edit is still unacknowledged.
+  await pasteInto(prose, '\nBROKENLINE');
+  await page.getByRole('button', { name: 'Copy draft', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Open Source', exact: true }).waitFor();
+
+  // Clipboard failure -> shows error, retains complete draft & attempt, emits NO discard.
+  const discardBefore = posted.filter((m) => m.type === 'editorDiscardDraft').length;
+  copyShouldFail = true;
+  await page.getByRole('button', { name: 'Copy draft', exact: true }).click();
+  await page.getByText(/Could not copy draft to clipboard/i).waitFor();
+  assert.equal(posted.filter((m) => m.type === 'editorDiscardDraft').length, discardBefore, 'failed copy must never emit discard');
+  assert.equal(await page.getByRole('button', { name: 'Copy draft', exact: true }).isVisible(), true);
+
+  // postMessage send failure on copy -> shows error, retains draft, emits NO discard.
+  await page.evaluate(() => { window.__throwNextPost = true; });
+  await page.getByRole('button', { name: 'Copy draft', exact: true }).click();
+  await page.getByText(/Could not copy draft to clipboard/i).waitFor();
+  assert.equal(posted.filter((m) => m.type === 'editorDiscardDraft').length, discardBefore);
+
+  // Successful copy -> preserves session, revision, complete local draft (ACKEDONE + PENDINGTWO), AND attemptedBlock (BROKENLINE), with NO automatic discard.
+  copyShouldFail = false;
+  await page.getByRole('button', { name: 'Copy draft', exact: true }).click();
+  await page.getByText('Draft copied to clipboard.', { exact: true }).waitFor();
+  assert.equal(posted.filter((m) => m.type === 'editorDiscardDraft').length, discardBefore, 'successful copy must stay non-destructive');
+  const copied = JSON.parse(copiedPayloads.at(-1));
+  assert.equal(copied.session, session);
+  assert.equal(copied.revision, revision);
+  assert.match(copied.markdown, /Intro paragraph ACKEDONE/);
+  assert.match(copied.markdown, /PENDINGTWO/);
+  assert.equal(typeof copied.attemptedBlock.start, 'number');
+  assert.equal(typeof copied.attemptedBlock.end, 'number');
+  assert.match(JSON.stringify(copied.attemptedBlock.visualBlock), /BROKENLINE/);
+
+  // Failed editorDraft delivery transitions recovery state to 'failed' without discarding local state.
+  await page.evaluate(() => { window.__throwNextPost = true; });
+  await pasteInto(prose, ' MORE');
+  await page.locator('#editor-pane[data-recovery-state="failed"]').waitFor();
+  await page.locator('#editor-recovery-status').getByText(/Could not confirm the recovery snapshot/i).waitFor();
+
+  // Open Source stays non-destructive when inflight clears (no discard emitted).
+  holdEdit = false;
+  const inflightReq = posted.findLast((m) => m.type === 'editorEdit')?.request;
+  await push(state({ request: inflightReq, accepted: false }));
+  const editSourceBefore = posted.filter((m) => m.type === 'editSource').length;
+  await page.getByRole('button', { name: 'Open Source', exact: true }).click();
+  assert.equal(posted.filter((m) => m.type === 'editSource').length, editSourceBefore + 1);
+  assert.equal(posted.filter((m) => m.type === 'editorDiscardDraft').length, discardBefore, 'Open Source must never discard recovery');
+  assert.deepEqual(errors, []);
+});
+
+test('FIX 2: in-session Visual budgets bound 512-block appends, splits, 8192 lines, and over-budget opaque edits', { timeout: 60_000 }, async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE || undefined, args: ['--no-sandbox'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const origin = 'http://127.0.0.1:34913';
+  const root = path.resolve(__dirname, '..');
+  const nonce = 'budget-fixture';
+  const session = 'f2d198a3-3f1d-4d0d-8e62-5e32b50aa021';
+  let source = '';
+  let revision = 0;
+  let holdEdit = false;
+  let heldEdit = null;
+  const push = (payload) => page.evaluate((data) => window.sendHost(data), payload);
+  const state = (extra = {}) => ({ type: 'editorState', session, revision, source, dirty: Boolean(revision), ...extra });
+  const preview = () => ({
+    type: 'render', editorAvailable: true, revision, html: '<h1>Budget</h1>', dir: 'ltr', headings: [],
+    mode: 'auto', fontSize: 17, appearance: 'light', ui: languagePayload('en'),
+  });
+  await page.exposeFunction('hostMessage', async (message) => {
+    if (message.type === 'ready') await push(preview());
+    if (message.type === 'editorMode') await push(state({ mode: message.value }));
+    if (message.type === 'editorEdit') {
+      if (holdEdit) { heldEdit = message; return; }
+      source = applyChange(source, message.change);
+      revision++;
+      await push(state({ request: message.request, accepted: true }));
+    }
+  });
+  await page.addInitScript(() => {
+    window.MdReaderHost = {
+      isDesktop: true,
+      postMessage: window.hostMessage,
+      onMessage: (listener) => { window.sendHost = listener; },
+      getState: () => ({}),
+      setState: () => {},
+    };
+  });
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/') {
+      return route.fulfill({ contentType: 'text/html', body: shell({
+        host: 'desktop', css: '/media/viewer.css', js: '/media/viewer.js',
+        navigation: '/media/navigation.js', editor: '/dist/editor.js', nonce,
+        csp: `default-src 'none'; script-src 'nonce-${nonce}' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'`,
+      }) });
+    }
+    const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };
+    return route.fulfill({ contentType: types[path.extname(url.pathname)], body: await fs.readFile(path.join(root, url.pathname.slice(1))) });
+  });
+
+  const raw = page.locator('#markdown-source');
+  const prose = page.locator('.ProseMirror');
+
+  // 1. Exactly 512 blocks: appending a 513th block and splitting a block are both rejected; DOM stays bounded.
+  source = Array.from({ length: 512 }, (_, i) => `Block ${i}`).join('\n\n');
+  await page.goto(origin);
+  await page.locator('#content h1').waitFor();
+  await page.locator('#visual-mode').click();
+  await page.locator('#markdown-visual .visual-block').first().waitFor();
+  assert.equal(await page.locator('#markdown-visual .visual-block').count(), 513, '512 real blocks + 1 append box');
+
+  // Appending 513th block fails budget check and keeps canonical source at 512 blocks.
+  const exact512 = source;
+  await page.getByRole('button', { name: 'Add a block', exact: true }).click();
+  await prose.waitFor();
+  await page.keyboard.insertText('Overflow block');
+  await page.getByText(/exceeds the Visual editing limit/i).waitFor();
+  assert.equal(source, exact512);
+  assert.equal(await page.locator('#markdown-visual .visual-block').count(), 513);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await page.getByRole('button', { name: 'Load current text', exact: true }).waitFor({ state: 'hidden' });
+
+  // Splitting block 0 when already at 512 blocks is rejected; ordinary in-block text edit succeeds.
+  await page.locator('#markdown-visual .visual-block p', { hasText: 'Block 0' }).click();
+  await prose.press('End');
+  await page.keyboard.insertText(' ok');
+  await page.waitForFunction(() => document.querySelector('.ProseMirror')?.innerText === 'Block 0 ok');
+  assert.ok(source.startsWith('Block 0 ok\n\nBlock 1'));
+  const beforeSplit = source;
+  await prose.press('Enter');
+  await page.keyboard.insertText('Second paragraph');
+  await page.getByText(/exceeds the Visual editing limit/i).waitFor();
+  assert.equal(source, beforeSplit);
+  await page.getByRole('button', { name: 'Load current text', exact: true }).click();
+
+  // 2. Crossing the 8,192 line-start budget inside an editable code block is rejected cleanly.
+  //    8,190 newlines = 8,191 line starts (1 line shy of MAX_VISUAL_LINES = 8,192).
+  source = '```text\n' + 'x\n'.repeat(8187) + 'end\n```\n';
+  revision++;
+  await push({ ...preview(), resetEditor: true });
+  await page.locator('#visual-mode').click();
+  await page.locator('#markdown-visual .visual-block pre').first().click();
+  await prose.waitFor();
+  const beforeLines = source;
+  await prose.press('End');
+  await prose.evaluate((element) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', '\n1\n2\n3\n4\n5');
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await page.locator('#editor-pane .editor-status').first().getByText(/exceeds the Visual editing limit/i).waitFor();
+  assert.equal(source, beforeLines);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await page.getByRole('button', { name: 'Load current text', exact: true }).waitFor({ state: 'hidden' });
+
+  // 3. Opaque block replaced with 530 small paragraphs + clicking another block before ack:
+  //    never blanks the Visual pane, preserves 100% of Markdown, and transitions safely to Source.
+  source = 'Alpha\n\n~~~mermaid\nflowchart TD\nA --> B\n~~~\n\nOmega';
+  revision++;
+  await push({ ...preview(), resetEditor: true });
+  await page.locator('#visual-mode').click();
+  await page.getByRole('button', { name: 'Edit the source of this block' }).click();
+  const opaqueBox = page.locator('#markdown-visual textarea');
+  await opaqueBox.waitFor();
+  const manySmall = Array.from({ length: 530 }, (_, i) => `بند ${i}`).join('\n\n');
+  holdEdit = true;
+  heldEdit = null;
+  await opaqueBox.fill(manySmall);
+  while (!heldEdit) await new Promise((r) => setTimeout(r, 20));
+  // Click another block while the over-budget opaque edit is in flight -> Visual pane must NOT become empty.
+  await page.locator('#markdown-visual .visual-block p', { hasText: 'Omega' }).click();
+  assert.ok(await page.locator('#markdown-visual .visual-block').count() >= 3, 'Visual pane must never be cleared on over-budget switch');
+  assert.ok(await page.locator('#markdown-visual .visual-block').count() <= 513, 'DOM block count must stay bounded');
+
+  // Release ack -> complete Markdown acknowledged and transitions safely to Source editor with localized notice.
+  holdEdit = false;
+  source = applyChange(source, heldEdit.change);
+  revision++;
+  await push(state({ request: heldEdit.request, accepted: true }));
+  await raw.waitFor();
+  assert.equal(await page.locator('#markdown-visual').isVisible(), false);
+  assert.equal(await raw.inputValue(), `Alpha\n\n${manySmall}\n\nOmega`);
+  assert.equal(source, `Alpha\n\n${manySmall}\n\nOmega`);
+  assert.deepEqual(errors, []);
+});
+
+test('FIX 3: lost edit and Save As acknowledgements recover via Retry synchronization without duplicates', { timeout: 60_000 }, async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE || undefined, args: ['--no-sandbox'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const origin = 'http://127.0.0.1:34914';
+  const root = path.resolve(__dirname, '..');
+  const nonce = 'sync-fixture';
+  const session = '8d49c1a1-5c48-41fa-8fd6-f91fb63937e8';
+  let source = '# Sync fixture\n\nHello\n';
+  let revision = 0;
+  let editCalls = 0;
+  let saveAsCalls = 0;
+  let syncCalls = 0;
+  let editStillApplying = false;
+  let saveAsStillPending = false;
+  let lastAck = null;
+  let lastSave = null;
+  let staleSession = false;
+  const push = (payload) => page.evaluate((data) => window.sendHost(data), payload);
+  const state = (extra = {}) => ({ type: 'editorState', session, revision, source, dirty: Boolean(revision), ...extra });
+  const preview = () => ({
+    type: 'render', editorAvailable: true, revision, html: '<h1>Sync fixture</h1>', dir: 'ltr', headings: [],
+    mode: 'auto', fontSize: 17, appearance: 'light', ui: languagePayload('en'),
+  });
+  await page.exposeFunction('hostMessage', async (message) => {
+    if (message.type === 'ready') await push(preview());
+    if (message.type === 'editorMode') await push(state({ mode: message.value }));
+    if (message.type === 'editorEdit') {
+      editCalls++;
+      // Apply in host state when released, but deliberately drop the initial ack to test sync recovery.
+      if (editStillApplying) {
+        lastAck = { request: message.request, change: message.change, done: false };
+        return;
+      }
+      source = applyChange(source, message.change);
+      revision++;
+      lastAck = { request: message.request, accepted: true, done: true };
+      await push(state({ request: message.request, accepted: true }));
+    }
+    if (message.type === 'editorSaveAs') {
+      saveAsCalls++;
+      lastSave = { request: message.request, result: null };
+      // Deliberately drop original editorSaveResult even after dialog closes.
+    }
+    if (message.type === 'editorSync') {
+      syncCalls++;
+      if (staleSession) {
+        await push({ type: 'editorSyncStatus', session: message.session, state: 'stale' });
+        return;
+      }
+      if (message.editRequest) {
+        if (editStillApplying) {
+          await push({ type: 'editorSyncStatus', session, editRequest: message.editRequest, state: 'pending' });
+        } else if (lastAck?.done && lastAck.request === message.editRequest) {
+          await push(state({ request: lastAck.request, accepted: lastAck.accepted }));
+        } else {
+          await push(state({ request: message.editRequest, accepted: false }));
+        }
+      }
+      if (message.saveRequest) {
+        if (saveAsStillPending) {
+          await push({ type: 'editorSyncStatus', session, saveRequest: message.saveRequest, state: 'pending' });
+        } else {
+          const result = lastSave?.request === message.saveRequest && lastSave.result ? lastSave.result : 'stale';
+          await push({ type: 'editorSaveResult', session, request: message.saveRequest, result });
+        }
+      }
+    }
+  });
+  await page.addInitScript(() => {
+    window.MdReaderHost = {
+      isDesktop: true,
+      postMessage: window.hostMessage,
+      onMessage: (listener) => { window.sendHost = listener; },
+      getState: () => ({}),
+      setState: () => {},
+    };
+  });
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/') {
+      return route.fulfill({ contentType: 'text/html', body: shell({
+        host: 'desktop', css: '/media/viewer.css', js: '/media/viewer.js',
+        navigation: '/media/navigation.js', editor: '/dist/editor.js', nonce,
+        csp: `default-src 'none'; script-src 'nonce-${nonce}' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'`,
+      }) });
+    }
+    const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };
+    return route.fulfill({ contentType: types[path.extname(url.pathname)], body: await fs.readFile(path.join(root, url.pathname.slice(1))) });
+  });
+
+  await page.goto(origin);
+  await page.locator('#content h1').waitFor();
+  await page.locator('#edit').click();
+  const raw = page.locator('#markdown-source');
+  await raw.waitFor();
+
+  // 1. Edit sent while host applyEdit stays pending across the 5s editorSync, then final ack is dropped.
+  editStillApplying = true;
+  await raw.fill('# Sync fixture\n\nHello updated\n');
+  const retryButton = page.getByRole('button', { name: 'Retry synchronization', exact: true });
+  await retryButton.waitFor({ timeout: 8000 });
+  assert.equal(editCalls, 1, 'sync must never resend editorEdit');
+  assert.equal(await page.locator('#editor-pane').getAttribute('aria-busy'), 'true');
+  assert.equal(await page.getByRole('button', { name: 'Copy draft', exact: true }).isVisible(), true);
+
+  // Receiving an unrelated recovery draft receipt must NOT clear deliveryPending while an edit is outstanding.
+  await push({ type: 'editorDraftReceipt', session, sequence: 1, retained: true });
+  assert.equal(await retryButton.isVisible(), true, 'draft receipt must remain separate from edit ack');
+
+  // Host finishes applying edit, stores lastAck, and drops the original ack message.
+  source = applyChange(source, lastAck.change);
+  revision++;
+  lastAck = { request: lastAck.request, accepted: true, done: true };
+  editStillApplying = false;
+
+  // User clicks Retry synchronization -> recovers matching terminal ack without duplicate edit.
+  await retryButton.click();
+  await retryButton.waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#editor-pane').getAttribute('aria-busy'), 'false');
+  assert.equal(editCalls, 1, 'Retry synchronization must never duplicate editorEdit');
+
+  // Verify editor is usable after recovery.
+  await raw.fill('# Sync fixture\n\nHello updated again\n');
+  await page.locator('#editor-pane[aria-busy="false"]').waitFor();
+  assert.equal(source, '# Sync fixture\n\nHello updated again\n');
+  assert.equal(editCalls, 2);
+
+  // 2. Save As while native dialog is open across 5s sync -> pending -> dialog fails & ack dropped -> Retry recovers without duplicate Save As.
+  saveAsStillPending = true;
+  await page.getByRole('button', { name: 'Save As', exact: true }).click();
+  await retryButton.waitFor({ timeout: 8000 });
+  assert.equal(saveAsCalls, 1, 'sync must never duplicate Save As');
+  assert.equal(await page.locator('#editor-pane').getAttribute('aria-busy'), 'true');
+
+  // Native Save As finishes with 'failed' and original editorSaveResult is dropped.
+  saveAsStillPending = false;
+  lastSave.result = 'failed';
+  await retryButton.click();
+  await page.getByText('Could not save. The draft is still open.', { exact: true }).waitFor();
+  await retryButton.waitFor({ state: 'hidden' });
+  assert.equal(saveAsCalls, 1, 'Retry synchronization must never invoke a second Save As');
+  assert.equal(await page.locator('#editor-pane').getAttribute('aria-busy'), 'false');
+
+  // Stale save result (host has no matching completed save record) recovers via automatic sync without duplicate Save As.
+  saveAsStillPending = false;
+  await page.getByRole('button', { name: 'Save As', exact: true }).click();
+  await page.getByText('The document changed before saving. Review the latest text and try again.', { exact: true }).waitFor({ timeout: 8000 });
+  await retryButton.waitFor({ state: 'hidden' });
+  assert.equal(saveAsCalls, 2, 'stale save sync must not trigger duplicate Save As');
+
+  // 3. Stale-session reset clears busy lock while preserving unresolved draft for recovery.
+  editStillApplying = true;
+  staleSession = true;
+  await raw.fill('# Sync fixture\n\nUnresolved stale draft\n');
+  await page.getByRole('button', { name: 'Copy draft', exact: true }).waitFor({ timeout: 8000 });
+  await page.locator('#editor-pane[aria-busy="false"]').waitFor();
+  assert.match(await raw.inputValue(), /Unresolved stale draft/);
+  assert.equal(await page.getByRole('button', { name: 'Load current text', exact: true }).isVisible(), true);
+  assert.deepEqual(errors, []);
 });
