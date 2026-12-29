@@ -156,3 +156,51 @@ test('tree policy requires the current opaque context for stateful actions', (t)
   first.record(path.join(root, 'document.md'));
   assert.equal(first.matches(context), false);
 });
+
+test('history skips deleted and renamed documents in both directions and preserves fragments', async (t) => {
+  const { root } = workspace(t);
+  const files = ['a', 'b', 'c', 'd'].map((name) => path.join(root, name + '.md'));
+  for (const file of files) fs.writeFileSync(file, '# Heading');
+  const tree = new FileNavigation(root, readLinkSource, markdownLinks);
+  for (const [index, file] of files.entries()) tree.record(file, 'section-' + index);
+  fs.unlinkSync(files[1]);
+  fs.renameSync(files[2], path.join(root, 'renamed.md'));
+  assert.equal(tree.step(0), null);
+  assert.equal(tree.step(2), null);
+  assert.deepEqual(tree.step(-1), { file: files[0], fragment: 'section-0', index: 0 });
+  tree.position(tree.step(-1).index);
+  let snapshot = await tree.list('linked', 'list');
+  assert.equal(snapshot.back, false);
+  assert.equal(snapshot.forward, true);
+  assert.deepEqual(tree.step(1), { file: files[3], fragment: 'section-3', index: 3 });
+  tree.position(3);
+  fs.unlinkSync(files[0]);
+  snapshot = await tree.list('linked', 'list');
+  assert.equal(snapshot.back, false);
+  assert.equal(snapshot.forward, false);
+});
+
+test('history skips a former folder and a path replaced by an outside junction or symlink', async (t) => {
+  const { root, base } = workspace(t);
+  const initial = path.join(root, 'initial.md');
+  const current = path.join(root, 'current.md');
+  const branch = path.join(root, 'branch');
+  const former = path.join(base, 'former');
+  const selected = path.join(base, 'selected');
+  for (const folder of [branch, former, selected]) fs.mkdirSync(folder);
+  const escaped = path.join(branch, 'page.md');
+  const formerFile = path.join(former, 'page.md');
+  for (const file of [initial, formerFile, escaped, current]) fs.writeFileSync(file, '# Heading');
+  const tree = new FileNavigation(root, readLinkSource, markdownLinks);
+  assert.equal(tree.choose(former), true);
+  for (const file of [initial, escaped, formerFile, current]) tree.record(file);
+  assert.equal(tree.step(-1).file, formerFile);
+  assert.equal(tree.choose(selected), true);
+  fs.renameSync(branch, path.join(root, 'original-branch'));
+  fs.symlinkSync(former, branch, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.ok(!tree.target({ file: formerFile }));
+  assert.ok(!tree.target({ file: escaped }));
+  assert.deepEqual(tree.step(-1), { file: initial, fragment: '', index: 0 });
+  fs.unlinkSync(initial);
+  assert.equal((await tree.list('linked', 'list')).back, false);
+});

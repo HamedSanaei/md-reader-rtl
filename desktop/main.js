@@ -247,7 +247,7 @@ function watchDocument(state, filePath) {
       clearTimeout(state.watchTimer);
       state.watchTimer = setTimeout(() => {
         if (state.filePath === filePath && !state.window.isDestroyed()) {
-          renderFile(state, filePath, { preserveAnchor: true });
+          renderFile(state, filePath, { preserveAnchor: true, refreshFiles: true });
         }
       }, WATCH_DEBOUNCE_MS);
     });
@@ -311,6 +311,7 @@ function renderFile(state, filePath, options = {}) {
   state.allowedLinks = new Set(rendered.links || []);
   state.revision += 1;
   state.lastRendered = rendered;
+  const refreshFiles = options.refreshFiles === true && settings.fileNavigation === 'linked' && state.lastSource !== text;
   state.lastSource = text;
   state.lastSettings = settings;
   if (!state.window.isDestroyed()) {
@@ -327,6 +328,7 @@ function renderFile(state, filePath, options = {}) {
     revision: state.revision,
     anchor: options.anchor,
     fileContext: state.files.context(),
+    ...(refreshFiles ? { refreshFiles } : {}),
     systemTheme: systemTheme(),
     ...settings,
   });

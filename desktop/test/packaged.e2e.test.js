@@ -624,7 +624,24 @@ test('packaged desktop replaces file sessions and exports generated labels in th
     await fileButton('Child of Beta').waitFor();
     await expectDocument('Beta');
 
-    await page.locator('#files-panel select').selectOption('folder');
+    const shelf = path.join(path.dirname(docs.Beta.index), 'shelf');
+    fs.mkdirSync(shelf);
+    fs.writeFileSync(path.join(shelf, 'leaf.md'), '# Leaf on shelf');
+    const filesMode = page.locator('#files-panel select');
+    await filesMode.selectOption('folder');
+    const shelfButton = page.locator('#files-list button[data-action="expand"]').filter({ hasText: 'shelf' });
+    await shelfButton.click();
+    await fileButton('leaf.md').waitFor();
+    await filesMode.selectOption('linked');
+    await fileButton('Child of Beta').waitFor();
+
+    fs.writeFileSync(docs.Beta.index, '# Beta external edit\n\n[Replacement link](end.md)\n');
+    await expectDocument('Beta external edit');
+    await fileButton('Replacement link').waitFor();
+    await fileButton('Child of Beta').waitFor({ state: 'detached' });
+    await filesMode.selectOption('folder');
+    await fileButton('leaf.md').waitFor();
+    assert.equal(await shelfButton.getAttribute('aria-expanded'), 'true');
     await app.evaluate(({ dialog }) => {
       dialog.showOpenDialog = () => new Promise((resolve) => { globalThis.__chooseComplete = resolve; });
     });

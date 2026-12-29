@@ -399,8 +399,10 @@
     let sessionId = null;
     let generation = 0;
     let navigating = false;
+    let refreshPending = false;
 
     function clear() {
+      refreshPending = false;
       response = undefined;
       request++;
       navigating = false;
@@ -414,6 +416,7 @@
       if ((!sessionId && action !== 'list') || (navigating && action !== 'hide')) return;
       const context = sessionId ? { sessionId, generation } : {};
       if (action === 'hide') {
+        refreshPending = false;
         navigating = false;
         list.inert = path.inert = false;
       }
@@ -591,7 +594,7 @@
       if (sessionId) state.postMessage({ type: 'chooseTreeFolder', sessionId, generation });
     });
     return {
-      change(next, context, refresh = false) {
+      change(next, context, refresh) {
         const modeChanged = Boolean(next && mode !== next);
         if (next) mode = next;
         locate.hidden = mode !== 'folder';
@@ -608,11 +611,14 @@
             sidebar.hidden = true;
             document.getElementById('outline-toggle').setAttribute('aria-expanded', 'false');
           }
-        } else if (modeChanged || refresh) {
+        } else if (modeChanged || refresh === 'resync') {
           const crumb = pendingCrumb;
           pendingCrumb = undefined;
           clear();
           if (!panel.hidden) send(mode === 'folder' && crumb !== undefined ? 'locate' : 'list', crumb);
+        } else if (refresh === 'update' && !panel.hidden) {
+          if (navigating) refreshPending = true;
+          else send('list');
         }
       },
       apply(data) {
@@ -621,6 +627,10 @@
         list.inert = path.inert = false;
         response = data;
         show(response);
+        if (refreshPending) {
+          refreshPending = false;
+          if (!panel.hidden) send('list');
+        }
       },
       updateLanguage() { show(response); },
     };

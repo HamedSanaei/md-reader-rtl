@@ -7,6 +7,7 @@
 - Added the offline Dastkhat variable font, a live font preview, and optional installed-font presets for Kalameh and IRANYekan (#28).
 - Localized the reader interface in ten languages with an automatic language setting and separate UI and document directions. Seven additional locales are marked as preview (#29).
 - Synchronized Files with the active document and rejected stale tree actions. Added continuation for large branches and kept printed labels in the selected language.
+- Refresh the visible linked tree after source edits, skip unavailable entries in reading history, and cancel PDF or print preparation when Mermaid output becomes stale.
 
 ## 0.2.4
 

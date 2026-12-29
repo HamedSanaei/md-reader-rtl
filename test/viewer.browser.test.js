@@ -19,6 +19,7 @@ const settings = { appearance: 'light', mode: 'auto', fontSize: 18,
 const css = '/viewer.css';
 const js = '/viewer.js';
 const navigation = '/navigation.js';
+const diagrams = '/dist/diagrams.js';
 
 function fillDocument(page, markdown, revision = 1) {
   return page.evaluate((data) => window.postMessage(data), { type: 'render', revision, ...settings, ...render(markdown) });
@@ -49,12 +50,15 @@ test('webview navigation, multilingual search, controls and accessible themes', 
     assert.equal(url.origin, origin);
     if (url.pathname === '/') {
       await route.fulfill({ contentType: 'text/html; charset=utf-8', body: shell({
-        css, js, navigation, nonce,
+        css, js, navigation, diagrams, nonce,
         csp: "default-src 'none'; script-src 'nonce-" + nonce + "' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'",
       }) });
     } else if ([css, js, navigation].includes(url.pathname)) {
       await route.fulfill({ contentType: url.pathname === css ? 'text/css' : 'text/javascript',
         body: await fs.readFile(path.join(media, url.pathname.slice(1))) });
+    } else if (url.pathname === diagrams || /^\/dist\/chunks\/[\w.-]+\.js$/.test(url.pathname)) {
+      await route.fulfill({ contentType: 'text/javascript',
+        body: await fs.readFile(path.join(media, '..', url.pathname.slice(1))) });
     } else if (['/fonts/Vazirmatn-Variable.woff2', '/fonts/Dastkhat-Variable.woff2'].includes(url.pathname)) {
       await route.fulfill({ contentType: 'font/woff2', body: await fs.readFile(path.join(media, url.pathname.slice(1))) });
     } else {
@@ -150,6 +154,25 @@ test('webview navigation, multilingual search, controls and accessible themes', 
     ] },
   }));
   await page.locator('#files-list [aria-current="page"]').waitFor();
+  const treeSnapshot = {
+    breadcrumb: 'پوشه/صفحه.md',
+    root: { id: '1', label: 'صفحه.md', active: true, children: [{ id: '2', label: 'دیگر' }] },
+  };
+  await page.locator('#files-list button[data-id="2"][data-action="open"]').click();
+  const navigationRequest = await page.evaluate(() => window.posts.at(-1));
+  await applySettings(page, {
+    ...readerSettings({ widthMode: 'percentage', widthPercent: 70, fontPreset: 'dastkhat', appearance: 'dark', fontSize: 20 }),
+    ui: languagePayload('fa'), fileContext, refreshFiles: true,
+  });
+  await page.waitForFunction(() => document.body.style.getPropertyValue('--fs') === '20px');
+  assert.equal(await page.evaluate(() => window.posts.at(-1).request), navigationRequest.request);
+  assert.equal(await page.locator('#files-list').evaluate((list) => list.inert), true);
+  await page.evaluate(({ navigationRequest, treeSnapshot }) => window.postMessage({ ...navigationRequest, ...treeSnapshot }),
+    { navigationRequest, treeSnapshot });
+  await page.waitForFunction((request) => window.posts.at(-1).action === 'list' && window.posts.at(-1).request > request,
+    navigationRequest.request);
+  await page.evaluate((snapshot) => window.postMessage({ ...window.posts.at(-1), ...snapshot }), treeSnapshot);
+  await page.locator('#files-list [aria-current="page"]').waitFor();
   const ratio = await page.locator('#content').evaluate((element) => {
     const sidebar = document.getElementById('outline');
     return element.getBoundingClientRect().width /
@@ -199,5 +222,38 @@ test('webview navigation, multilingual search, controls and accessible themes', 
   await page.getByRole('img', { name: /الصورة غير متاحة/ }).waitFor();
   await fillDocument(page, '# Same language edit 2\n\n![other](https://example.invalid/no.png)', 5);
   await page.getByRole('img', { name: /الصورة غير متاحة.*other/ }).waitFor();
+
+  // Hold the real Mermaid render while a settings-only change replaces its preview state.
+  await page.evaluate(() => {
+    const load = document.fonts.load.bind(document.fonts);
+    const pending = new Promise((resolve) => { window.__resumeMermaid = resolve; });
+    document.fonts.load = async (...args) => {
+      if (args[0] === '400 16px Vazirmatn') {
+        window.__mermaidWaiting = true;
+        await pending;
+      }
+      return load(...args);
+    };
+  });
+  const printButton = page.locator('#print');
+  const printsBefore = await page.evaluate(() => window.posts.filter(({ type }) => type === 'print').length);
+  await fillDocument(page, '# Deferred export\n\n~~~mermaid\ngraph TD\n A["سلام"] --> B["پایان"]\n~~~', 6);
+  await page.getByRole('heading', { name: 'Deferred export' }).waitFor();
+  await printButton.click();
+  await page.waitForFunction(() => window.__mermaidWaiting && document.getElementById('print').disabled);
+  await applySettings(page, { ui: languagePayload('fa') });
+  await page.locator('html[lang="fa"]').waitFor();
+  await page.evaluate(() => window.__resumeMermaid());
+  await page.waitForFunction((retryMessage) => document.getElementById('reader-status').textContent === retryMessage &&
+    !document.getElementById('print').disabled, languagePayload('fa').messages.pdfChanged);
+  assert.equal(await page.evaluate(() => window.posts.filter(({ type }) => type === 'print').length), printsBefore);
+
+  await printButton.click();
+  await page.waitForFunction((count) => window.posts.filter(({ type }) => type === 'print').length === count + 1, printsBefore);
+  const retry = await page.evaluate(() => window.posts.findLast(({ type }) => type === 'print'));
+  assert.equal(retry.revision, 6);
+  assert.equal(retry.diagrams.length, 1);
+  assert.equal(retry.diagrams[0].index, 0);
+  assert.match(retry.diagrams[0].payload, /^data:image\/svg\+xml;base64,/);
   assert.deepEqual(pageErrors, []);
 });

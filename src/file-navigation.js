@@ -101,9 +101,12 @@ class FileNavigation {
   get current() { return this.history[this.index]; }
 
   step(delta) {
-    const index = this.index + delta;
-    const entry = this.history[index];
-    return entry && this.target(entry) ? { ...entry, index } : null;
+    if (delta !== -1 && delta !== 1) return null;
+    for (let index = this.index + delta; index >= 0 && index < this.history.length; index += delta) {
+      const entry = this.history[index];
+      if (this.target(entry)) return { ...entry, index };
+    }
+    return null;
   }
 
   target(entry) {
@@ -362,7 +365,7 @@ class FileNavigation {
     return {
       ...this.context(),
       root: root.file ? serialize(root) : null,
-      back: this.index > 0, forward: this.index < this.history.length - 1,
+      back: Boolean(this.step(-1)), forward: Boolean(this.step(1)),
       breadcrumb: current ? relative(current) : '',
       crumbs: current && this.folder && contained(this.folder, current) ? [
         path.basename(this.folder) || this.folder,

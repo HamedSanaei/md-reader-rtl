@@ -238,11 +238,12 @@ class Provider {
     let cache;
     let lastSettings;
     let allowedLinks = new Set();
-    const update = (refreshFiles = false) => {
+    const update = (refresh = false) => {
       if (!ready || item.disposed) return;
       if (panel.active) item.reconcile();
       const settings = this.settings(document);
       const fileContext = panel.active ? item.fileContext() : undefined;
+      const refreshFiles = panel.active && panel.visible && (refresh === true || refresh === settings.fileNavigation);
       if (cache?.version === document.version && cache.mode === settings.mode) {
         webview.postMessage({ type: 'settings', fileContext, refreshFiles, ...settings });
       } else {
@@ -275,9 +276,9 @@ class Provider {
     };
     this.panels.add(item);
     const changes = vscode.workspace.onDidChangeTextDocument((event) => {
-      if (event.document.uri.toString() !== key) return;
+      if (event.document.uri.toString() !== key || !event.contentChanges.length) return;
       clearTimeout(timer);
-      timer = setTimeout(update, RENDER_DELAY_MS);
+      timer = setTimeout(() => update('linked'), RENDER_DELAY_MS);
     });
     const settingsChanges = vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration('mdReaderRtl', document.uri)) update();

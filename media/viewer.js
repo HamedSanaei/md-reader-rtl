@@ -141,13 +141,14 @@
     const languageChanged = updateLanguage(data.ui);
     if (languageChanged) translateDocument();
     syncPreferences(data);
-    files.change(data.fileNavigation, data.fileContext, data.refreshFiles);
+    files.change(data.fileNavigation, data.fileContext, data.refreshFiles ? 'update' : undefined);
     const previousSystemDark = body.classList.contains('system-dark');
     if (data.systemTheme === 'dark' || data.systemTheme === 'light') {
       body.classList.toggle('system-dark', data.systemTheme === 'dark');
     }
     const systemChanged = previousSystemDark !== body.classList.contains('system-dark');
-    const renderDiagram = settings.appearance !== data.appearance || settings.fontFamily !== data.fontFamily || systemChanged || languageChanged;
+    const renderDiagram = settings.appearance !== data.appearance || settings.fontFamily !== data.fontFamily ||
+      settings.fontPreset !== data.fontPreset || systemChanged || languageChanged;
     Object.assign(settings, {
       appearance: data.appearance,
       fontFamily: data.fontFamily,
@@ -193,7 +194,7 @@
     } else if (data.type === 'fileTree') {
       files.apply(data);
     } else if (data.type === 'filesContext') {
-      files.change(undefined, data.fileContext, data.refresh);
+      files.change(undefined, data.fileContext, data.refresh ? 'resync' : undefined);
     } else if (data.type === 'settings') {
       if (applySettings(data)) refreshDiagrams();
     } else if (data.type === 'empty') {
@@ -249,14 +250,13 @@
     button.disabled = true;
     const revision = renderRevision;
     try {
-      const images = (await diagrams?.exportAll(content)) || [];
-      if (revision !== renderRevision) {
+      let images = [];
+      if (diagrams) images = await diagrams.exportAll(content).catch(() => []);
+      if (images === null || revision !== renderRevision) {
         notify(t('pdfChanged', 'The document changed while preparing PDF. Select Print again.'));
         return;
       }
       vscode.postMessage({ type, diagrams: images, revision });
-    } catch {
-      if (revision === renderRevision) vscode.postMessage({ type, diagrams: [], revision });
     } finally {
       button.disabled = renderRevision === undefined;
     }

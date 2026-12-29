@@ -335,6 +335,41 @@ async function run() {
     await nestedOutside.locator('#files-back').click();
     const outsideAgain = await findWebview(browser, 'Standalone index');
     await until(() => outsideAgain.locator('#files-forward').isEnabled(), 'standalone file history remains available');
+
+    const standaloneSource = await vscode.workspace.openTextDocument(index);
+    const originalStandalone = standaloneSource.getText();
+    fs.writeFileSync(path.join(standalone, 'alternate.md'), '# Alternate link target');
+    const filesMode = outsideAgain.locator('#files-panel select');
+    await filesMode.selectOption('folder');
+    const folderBranch = outsideAgain.locator('#files-list button[data-action="expand"]').filter({ hasText: 'پوشه' });
+    await folderBranch.click();
+    const nestedButton = outsideAgain.locator('#files-list button[data-action="open"]').filter({ hasText: 'صفحه.md' });
+    await nestedButton.waitFor();
+    await filesMode.selectOption('linked');
+    const oldLink = outsideAgain.locator('#files-list button[data-action="open"]').filter({ hasText: 'Open nested' });
+    await oldLink.waitFor();
+
+    const changeRootLink = new vscode.WorkspaceEdit();
+    changeRootLink.replace(index, new vscode.Range(new vscode.Position(0, 0), standaloneSource.positionAt(originalStandalone.length)),
+      '# Standalone unsaved edit\n\n[Replacement link](alternate.md)\n');
+    assert.ok(await vscode.workspace.applyEdit(changeRootLink));
+    await outsideAgain.locator('#content h1').getByText('Standalone unsaved edit', { exact: true }).waitFor();
+    await outsideAgain.locator('#files-list button[data-action="open"]').filter({ hasText: 'Replacement link' }).waitFor();
+    await oldLink.waitFor({ state: 'detached' });
+    assert.ok(standaloneSource.isDirty);
+    assert.equal(fs.readFileSync(index.fsPath, 'utf8'), originalStandalone);
+    await filesMode.selectOption('folder');
+    await nestedButton.waitFor();
+    assert.equal(await folderBranch.getAttribute('aria-expanded'), 'true');
+    await filesMode.selectOption('linked');
+
+    const restoreRootLink = new vscode.WorkspaceEdit();
+    restoreRootLink.replace(index, new vscode.Range(new vscode.Position(0, 0), standaloneSource.positionAt(standaloneSource.getText().length)),
+      originalStandalone);
+    assert.ok(await vscode.workspace.applyEdit(restoreRootLink));
+    await oldLink.waitFor();
+    assert.ok(await standaloneSource.save());
+
     // A different group starts its own navigation. Moving the active tab publishes that group's context.
     await vscode.commands.executeCommand('vscode.openWith', target, VIEW_TYPE, { viewColumn: vscode.ViewColumn.Beside });
     const otherGroup = await findWebview(browser, 'Second document');

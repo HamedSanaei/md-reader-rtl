@@ -153,13 +153,13 @@ function refresh(root, options = {}) {
   const figures = [...root.querySelectorAll('figure.diagram')];
   const appearance = getAppearance(options.appearance);
   const fontFamily = getFont(root);
-  const previous = previews.get(root);
-  if (previous?.appearance === appearance && previous.fontFamily === fontFamily && previous.messages === options.messages &&
-      previous.figures.length === figures.length && previous.figures.every((figure, i) => figure === figures[i])) return;
-  previous?.observer?.disconnect();
-
   // The standalone SVG embeds Vazirmatn only. Keep matching preview metrics for the default face.
   const printFont = options.fontPreset && options.fontPreset !== 'vazirmatn' ? DEFAULT_FONT : fontFamily;
+  const previous = previews.get(root);
+  if (previous?.appearance === appearance && previous.fontFamily === fontFamily && previous.messages === options.messages &&
+      previous.printFont === printFont &&
+      previous.figures.length === figures.length && previous.figures.every((figure, i) => figure === figures[i])) return;
+  previous?.observer?.disconnect();
   const state = { figures, appearance, fontFamily, messages: options.messages, printFont, indexes: new Map() };
   previews.set(root, state);
   if ('IntersectionObserver' in window) {
@@ -190,7 +190,7 @@ async function exportAll(root) {
   for (const [index, source] of sources.entries()) {
     if (!source) continue;
     const result = await cached(source, 'light', state.printFont);
-    if (previews.get(root) !== state) return [];
+    if (previews.get(root) !== state) return null;
     if (result.payload) results.push({ index, payload: result.payload });
   }
   return results;
