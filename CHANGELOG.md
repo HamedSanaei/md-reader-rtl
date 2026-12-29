@@ -5,7 +5,8 @@
 - Added lazy linked-document and folder trees, history, breadcrumbs, and heading navigation in VS Code and Windows desktop (#26).
 - Added shared reader settings and responsive default, full-width and percentage layouts. Saved fixed pixel widths remain available (#27).
 - Added the offline Dastkhat variable font, a live font preview, and optional installed-font presets for Kalameh and IRANYekan (#28).
-- Localized the reader interface in ten languages with an automatic language setting and separate UI and document directions (#29).
+- Localized the reader interface in ten languages with an automatic language setting and separate UI and document directions. Seven additional locales are marked as preview (#29).
+- Synchronized Files with the active document and rejected stale tree actions. Added continuation for large branches and kept printed labels in the selected language.
 
 ## 0.2.4
 

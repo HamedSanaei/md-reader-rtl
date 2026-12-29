@@ -558,3 +558,132 @@ test('packaged Windows app launches empty state, enforces strict security sandbo
     ...memoryMetrics,
   }));
 });
+
+test('packaged desktop replaces file sessions and exports generated labels in the selected locale', { timeout: 65_000 }, async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-desktop-sessions-'));
+  const docs = {};
+  for (const name of ['Alpha', 'Beta', 'Gamma']) {
+    const dir = path.join(tmp, name);
+    fs.mkdirSync(dir);
+    const index = path.join(dir, 'README.md');
+    const child = path.join(dir, 'child.md');
+    const end = path.join(dir, 'end.md');
+    fs.writeFileSync(index, '---\nname: fixture\n---\n# ' + name +
+      '\n\n[Child of ' + name + '](child.md#heading)\n\n![marker](missing.png)\n\n> [!NOTE]\n> Keep <script>literal</script>.\n');
+    fs.writeFileSync(child, '# Child page ' + name + '\n\n## Heading\n\n[Old link](end.md)\n');
+    fs.writeFileSync(end, '# Leaf');
+    docs[name] = { index, child };
+  }
+  const { app, page } = await launchPackaged([docs.Alpha.index], path.join(tmp, 'profile'));
+  try {
+    await app.evaluate(({ ipcMain }) => {
+      globalThis.__treeActions = [];
+      ipcMain.on('md-reader:message', (_, message) => {
+        if (message.type === 'fileTree') globalThis.__treeActions.push(message);
+      });
+    });
+    const openFiles = () => page.locator('#files-toggle').click();
+    const fileButton = (name) => page.locator('#files-list button[data-action="open"]').filter({ hasText: name });
+    const expectDocument = (name) => page.locator('#content h1').getByText(name, { exact: true }).waitFor();
+    await expectDocument('Alpha');
+    await openFiles();
+    const disclosure = page.locator('#files-list button[aria-label="Expand Child of Alpha"]');
+    await disclosure.click();
+    await fileButton('Old link').waitFor();
+    fs.writeFileSync(docs.Alpha.child, '# Child page Alpha\n\n## Heading\n\n[Edited on disk](end.md)\n');
+    await disclosure.click();
+    await fileButton('Old link').waitFor({ state: 'detached' });
+    await disclosure.click();
+    await fileButton('Edited on disk').waitFor();
+    await page.locator('#files-refresh').click();
+    await disclosure.click();
+    await fileButton('Edited on disk').waitFor();
+    await fileButton('Child of Alpha').click();
+    await expectDocument('Child page Alpha');
+    const oldOpen = await app.evaluate(() => globalThis.__treeActions.findLast((message) => message.action === 'open'));
+    await page.locator('#files-back').click();
+    await expectDocument('Alpha');
+    await fileButton('Edited on disk').waitFor();
+    await page.locator('#files-forward').waitFor();
+
+    await app.evaluate(({ dialog }, target) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [target] });
+    }, docs.Beta.index);
+    await page.locator('#open-file').click();
+    await expectDocument('Beta');
+    await page.locator('#files-panel').waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('#files-list').textContent(), '');
+    assert.equal(await page.locator('#files-breadcrumb').textContent(), '');
+    await openFiles();
+    await fileButton('Child of Beta').waitFor();
+    assert.equal(await page.locator('#files-back').isDisabled(), true);
+    await page.evaluate((old) => {
+      window.MdReaderHost.postMessage(old);
+      window.MdReaderHost.postMessage({ ...old, action: 'expand' });
+    }, oldOpen);
+    await fileButton('Child of Beta').waitFor();
+    await expectDocument('Beta');
+
+    await page.locator('#files-panel select').selectOption('folder');
+    await app.evaluate(({ dialog }) => {
+      dialog.showOpenDialog = () => new Promise((resolve) => { globalThis.__chooseComplete = resolve; });
+    });
+    await page.locator('#files-choose').click();
+    await page.evaluate(() => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.id = 'fixture-drop';
+      document.body.append(input);
+    });
+    await page.locator('#fixture-drop').setInputFiles(docs.Gamma.index);
+    await page.evaluate(() => {
+      const input = document.getElementById('fixture-drop');
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(input.files[0]);
+      window.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }));
+      input.remove();
+    });
+    await expectDocument('Gamma');
+    await page.locator('#files-panel').waitFor({ state: 'hidden' });
+    await app.evaluate((target) => globalThis.__chooseComplete({ canceled: false, filePaths: [target] }), path.dirname(docs.Alpha.index));
+    await openFiles();
+    await page.locator('#files-breadcrumb').getByRole('button', { name: 'Gamma' }).waitFor();
+    assert.equal(await page.locator('#files-back').isDisabled(), true);
+
+    await page.locator('#settings-open').click();
+    const language = page.locator('#reader-settings [data-preference="language"]');
+    for (const [locale, image] of [['fa', /تصویر در دسترس نیست/], ['en', /Image unavailable/], ['ar', /الصورة غير متاحة/]]) {
+      await language.selectOption(locale);
+      await page.locator('html[lang="' + locale + '"]').waitFor();
+      await page.getByRole('img', { name: image, includeHidden: true }).waitFor({ state: 'attached' });
+    }
+    await page.locator('#settings-close').click();
+    const output = path.join(tmp, 'localized.pdf');
+    await app.evaluate(({ app, dialog }, target) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+      app.on('browser-window-created', (_event, win) => {
+        win.webContents.on('did-finish-load', async () => {
+          if (!win.webContents.getURL().startsWith('mdreader://print/')) return;
+          globalThis.__localizedPrint = await win.webContents.executeJavaScript(
+            '({ language: document.documentElement.lang, image: document.querySelector(".missing-image").textContent, ' +
+            'frontmatter: document.querySelector("summary").textContent, note: document.querySelector(".admonition-title").textContent, ' +
+            'escaped: document.getElementById("content").textContent.includes("<script>literal</script>"), scripts: document.querySelectorAll("#content script").length })'
+          );
+        });
+      });
+    }, output);
+    await page.locator('#save-pdf').click();
+    await page.waitForFunction(() => /localized\.pdf/.test(document.getElementById('reader-status').textContent));
+    assert.ok(fs.statSync(output).size > 1000);
+    const print = await app.evaluate(() => globalThis.__localizedPrint);
+    assert.equal(print.language, 'ar');
+    assert.match(print.image, /الصورة غير متاحة.*marker/);
+    assert.equal(print.frontmatter, 'البيانات الوصفية الأولية');
+    assert.equal(print.note, 'ملاحظة');
+    assert.equal(print.escaped, true);
+    assert.equal(print.scripts, 0);
+  } finally {
+    await app.close();
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});

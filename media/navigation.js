@@ -396,9 +396,33 @@
     let request = 0;
     let response;
     let pendingCrumb;
+    let sessionId = null;
+    let generation = 0;
+    let navigating = false;
+
+    function clear() {
+      response = undefined;
+      request++;
+      navigating = false;
+      list.inert = path.inert = false;
+      list.textContent = '';
+      path.textContent = '';
+      back.disabled = forward.disabled = locate.disabled = true;
+    }
 
     function send(action, id) {
-      state.postMessage({ type: 'fileTree', action, id, mode, request: ++request });
+      if ((!sessionId && action !== 'list') || (navigating && action !== 'hide')) return;
+      const context = sessionId ? { sessionId, generation } : {};
+      if (action === 'hide') {
+        navigating = false;
+        list.inert = path.inert = false;
+      }
+      if (['open', 'back', 'forward'].includes(action)) {
+        navigating = true;
+        list.inert = path.inert = true;
+        back.disabled = forward.disabled = true;
+      }
+      state.postMessage({ type: 'fileTree', action, id, mode, request: ++request, ...context });
     }
 
     function updateLabels(open) {
@@ -471,9 +495,22 @@
       if (node.children) {
         const sublist = document.createElement('ul');
         for (const child of node.children) addNode(child, sublist);
+        if (node.more) {
+          const more = document.createElement('li');
+          const next = document.createElement('button');
+          next.type = 'button';
+          next.dataset.action = 'more';
+          next.dataset.id = node.id;
+          next.textContent = t('treeMore', 'Show more');
+          more.append(next);
+          sublist.append(more);
+        }
         if (node.failed) caption('treeUnavailable', 'File or folder unavailable', sublist);
-        else if (node.limited) caption('treeLimited', 'Only the first part of this branch is shown.', sublist);
-        else if (!node.children.length) caption('treeEmpty', 'No Markdown items', sublist);
+        else if (node.truncated) caption('treeTruncated', 'Branch limit reached. Refresh to start again.', sublist);
+        if (node.sourceLimited) caption('treeSourceLimited', 'Only the first 384 KiB and up to 900 Markdown links were read.', sublist);
+        if (!node.failed && !node.more && !node.truncated && !node.sourceLimited && !node.children.length) {
+          caption('treeEmpty', 'No Markdown items', sublist);
+        }
         item.append(sublist);
       }
       parent.append(item);
@@ -499,6 +536,7 @@
       }
       back.disabled = !data.back;
       forward.disabled = !data.forward;
+      locate.disabled = !data.root;
     }
 
     toggle.addEventListener('click', () => {
@@ -549,25 +587,41 @@
     back.addEventListener('click', () => send('back'));
     forward.addEventListener('click', () => send('forward'));
     locate.addEventListener('click', () => send('locate'));
-    choose?.addEventListener('click', () => state.postMessage({ type: 'chooseTreeFolder' }));
+    choose?.addEventListener('click', () => {
+      if (sessionId) state.postMessage({ type: 'chooseTreeFolder', sessionId, generation });
+    });
     return {
-      change(next, open) {
-        const changed = mode !== next;
-        mode = next;
+      change(next, context, refresh = false) {
+        const modeChanged = Boolean(next && mode !== next);
+        if (next) mode = next;
         locate.hidden = mode !== 'folder';
         if (choose) choose.hidden = locate.hidden;
-        if (open && panel.hidden) setOpen(true);
-        else if (mode === 'folder' && pendingCrumb !== undefined) {
-          send('locate', pendingCrumb);
+        const contextChanged = context && (sessionId !== context.sessionId || generation !== context.generation);
+        if (contextChanged) {
+          sessionId = context.sessionId;
+          generation = context.generation;
           pendingCrumb = undefined;
-        } else if (changed || open) this.refresh();
+          clear();
+          if (context.fileNavigationOpen) setOpen(true);
+          else if (!panel.hidden) {
+            setOpen(false);
+            sidebar.hidden = true;
+            document.getElementById('outline-toggle').setAttribute('aria-expanded', 'false');
+          }
+        } else if (modeChanged || refresh) {
+          const crumb = pendingCrumb;
+          pendingCrumb = undefined;
+          clear();
+          if (!panel.hidden) send(mode === 'folder' && crumb !== undefined ? 'locate' : 'list', crumb);
+        }
       },
       apply(data) {
-        if (data.request !== request) return;
+        if (data.request !== request || data.sessionId !== sessionId || data.generation !== generation) return;
+        navigating = false;
+        list.inert = path.inert = false;
         response = data;
         show(response);
       },
-      refresh() { if (!panel.hidden) send('list'); },
       updateLanguage() { show(response); },
     };
   }

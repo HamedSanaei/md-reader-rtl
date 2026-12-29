@@ -7,13 +7,13 @@ const languages = Object.freeze({
   en: { name: 'English', dir: 'ltr' },
   fa: { name: 'فارسی', dir: 'rtl' },
   ar: { name: 'العربية', dir: 'rtl' },
-  ur: { name: 'اردو', dir: 'rtl' },
-  ps: { name: 'پښتو', dir: 'rtl' },
-  ckb: { name: 'کوردیی سۆرانی', dir: 'rtl' },
-  'sd-Arab': { name: 'سنڌي', dir: 'rtl' },
-  'ug-Arab': { name: 'ئۇيغۇرچە', dir: 'rtl' },
-  'ks-Arab': { name: 'کٲشُر', dir: 'rtl' },
-  dv: { name: 'ދިވެހި', dir: 'rtl' },
+  ur: { name: 'اردو', dir: 'rtl', preview: true },
+  ps: { name: 'پښتو', dir: 'rtl', preview: true },
+  ckb: { name: 'کوردیی سۆرانی', dir: 'rtl', preview: true },
+  'sd-Arab': { name: 'سنڌي', dir: 'rtl', preview: true },
+  'ug-Arab': { name: 'ئۇيغۇرچە', dir: 'rtl', preview: true },
+  'ks-Arab': { name: 'کٲشُر', dir: 'rtl', preview: true },
+  dv: { name: 'ދިވެހި', dir: 'rtl', preview: true },
 });
 const nativeMessageKeys = ['actionFailed', 'changed', 'copied', 'linkedMissing', 'printBrowser'];
 const catalogs = new Map();

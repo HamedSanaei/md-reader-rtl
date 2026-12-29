@@ -15,7 +15,7 @@ Open Markdown in desktop VS Code (or the standalone Windows app) and choose **Md
 
 - **Files → Linked documents** lists local Markdown links. Expand a linked file to inspect its own links. Relative paths distinguish files with matching names. A link with a heading fragment jumps to that heading.
 - **Files → Folder tree** browses the containing workspace or standalone file's folder. On Windows desktop, choose a different local folder with **Choose Markdown folder**. **Expand current file location** opens the ancestors of the active file. Folder breadcrumbs open the corresponding branch.
-- Back and Forward follow reading history, including heading fragments. Open branches remain available when revisiting recent documents. **Refresh tree** reloads the current tree. Use Tab to reach branch and file buttons, then Enter or Space to activate them. Escape closes the sidebar.
+- Back and Forward follow reading history, including heading fragments. Open branches remain available when revisiting recent documents. Use **Show more** on a branch to continue through large folders or link lists. A branch loads up to 80 results at a time. Linked documents are checked within the first 384 KiB and up to 900 Markdown links. **Expand current file location** can reach the active file before its page is loaded. **Refresh tree** reloads the current tree. Use Tab to reach branch and file buttons, then Enter or Space to activate them. Escape closes the sidebar.
 
 - **Outline** shows heading levels and tracks your reading position. Choose a heading to jump. Tab moves through controls and links. In the outline, use Up, Down, Home, and End to move between entries.
 - **Find** or **Ctrl+F** (**Cmd+F** on macOS) opens text search when the preview has focus. Enter moves to the next match, Shift+Enter moves back, and Escape closes search. Search matches Persian and Arabic variants of kaf and yeh and normalizes Arabic and Persian digits.
@@ -35,7 +35,7 @@ Open **Settings** in the reader toolbar. Both hosts apply changes immediately an
 
 **Prose font** lets you preview Vazirmatn, Dastkhat, the system font, or an installed font. Dastkhat and Vazirmatn work offline. Kalameh and IRANYekan require a locally installed licensed copy. When the requested font is unavailable, the reader falls back to Vazirmatn. Code fonts are independent.
 
-**Language** controls the toolbar, settings, menus, and reader messages. Automatic follows VS Code or Windows. English, Persian, Arabic, Urdu, Pashto, Kurdish Sorani, Arabic-script Sindhi, Uyghur, Arabic-script Kashmiri, and Dhivehi are available offline. The document uses its own Auto/RTL/LTR setting. Native VS Code contributions follow the active VS Code display language.
+**Language** controls the toolbar, settings, menus, and reader messages. Automatic follows VS Code or Windows. English, Persian and Arabic are the primary locales. Urdu, Pashto, Kurdish Sorani, Arabic-script Sindhi, Uyghur, Arabic-script Kashmiri and Dhivehi are available offline as preview translations pending independent language review. The document uses its own Auto/RTL/LTR setting. Native VS Code contributions follow the active VS Code display language.
 
 | Setting | Default | Values |
 | --- | --- | --- |

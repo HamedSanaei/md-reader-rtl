@@ -92,6 +92,26 @@ async function run() {
   assert.equal(api.isRendererLoaded(), false, 'renderer stays unloaded until a document actually renders');
   const browser = await chromium.connectOverCDP('http://127.0.0.1:' + process.env.MD_READER_TEST_CDP_PORT, { timeout: 15_000 });
   try {
+    for (const context of browser.contexts()) {
+      await context.addInitScript(() => {
+        Object.defineProperty(window, 'acquireVsCodeApi', {
+          configurable: true,
+          set(acquire) {
+            Object.defineProperty(window, 'acquireVsCodeApi', {
+              configurable: true,
+              value: (...args) => {
+                const api = acquire(...args);
+                window.__readerPost = api.postMessage;
+                return { ...api, postMessage(message, ...options) {
+                  if (message.type === 'fileTree') window.__readerLastTree = message;
+                  return api.postMessage(message, ...options);
+                } };
+              },
+            });
+          },
+        });
+      });
+    }
     await vscode.commands.executeCommand('vscode.open', file);
     await until(readerHasReplacedText, 'automatic reader to replace the text tab');
     const frame = await findWebview(browser, 'راهنمای استقرار');
@@ -168,10 +188,55 @@ async function run() {
     await previous.locator('#files-panel button[data-action="open"]').filter({ hasText: 'Linked section' }).click();
     const destination = await findWebview(browser, 'Second document');
     await destination.locator('#files-list [aria-current="page"]').waitFor();
+    const oldTreeRequest = await previous.evaluate(() => window.__readerLastTree);
+    assert.ok(oldTreeRequest?.sessionId, 'capture a real message from the retained reader');
+    const column = vscode.window.tabGroups.activeTabGroup.viewColumn;
+    await vscode.commands.executeCommand('vscode.openWith', file, VIEW_TYPE, { viewColumn: column });
+    const retained = await findWebview(browser, 'راهنمای استقرار');
+    await retained.locator('#files-breadcrumb [aria-current="page"]').getByText('نمونه.md', { exact: true }).waitFor();
+    await until(() => retained.locator('#files-forward').isEnabled(), 'Forward in manually activated retained panel');
+    const currentRequest = await retained.evaluate(() => window.__readerLastTree.request);
+    await retained.evaluate((stale) => window.__readerPost({ ...stale, action: 'open' }), oldTreeRequest);
+    await retained.waitForFunction((request) => window.__readerLastTree.request > request, currentRequest);
+    await retained.locator('#files-list button[data-action="open"]').filter({ hasText: 'Linked section' }).waitFor();
+    assert.equal(activeInput().uri.toString(), file.toString());
+    await retained.locator('#files-forward').click();
+    const afterForward = await findWebview(browser, 'Second document');
+    await until(() => afterForward.locator('#content h2').evaluate((node) => node.getBoundingClientRect().top < innerHeight), 'heading anchor after Forward');
+    await afterForward.locator('#files-back').click();
+    const beforeBuffer = await findWebview(browser, 'راهنمای استقرار');
+    const oldDisclosure = beforeBuffer.locator('#files-list button[aria-label="Expand Linked section"]');
+    await oldDisclosure.click();
+    await beforeBuffer.locator('#files-list').getByText('No Markdown items').waitFor();
+    await oldDisclosure.click();
+
+    const raw = await vscode.workspace.openTextDocument(target);
+    await vscode.commands.executeCommand('mdReaderRtl.editSource', target);
+    const changedLink = new vscode.WorkspaceEdit();
+    changedLink.insert(target, new vscode.Position(raw.lineCount - 1, 0), '[Unsaved child link](نمونه.md)\n\n');
+    assert.ok(await vscode.workspace.applyEdit(changedLink));
+    assert.ok(raw.isDirty);
+    await vscode.commands.executeCommand('vscode.openWith', file, VIEW_TYPE, { viewColumn: column });
+    const fromBuffer = await findWebview(browser, 'راهنمای استقرار');
+    const disclosure = fromBuffer.locator('#files-list button[aria-label="Expand Linked section"]');
+    await disclosure.click();
+    await fromBuffer.locator('#files-list button[data-action="open"]').filter({ hasText: 'Unsaved child link' }).waitFor();
+    assert.ok(raw.isDirty);
+    const textTab = vscode.window.tabGroups.all.flatMap((group) => group.tabs)
+      .find((tab) => tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === target.toString());
+    assert.ok(textTab?.isDirty);
+    await vscode.window.showTextDocument(raw, { viewColumn: textTab.group.viewColumn });
+    await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+    await vscode.commands.executeCommand('vscode.openWith', target, VIEW_TYPE, { viewColumn: column });
     await destination.locator('#settings-open').click();
     const dialog = destination.locator('#reader-settings');
     await dialog.locator('[data-preference="language"]').selectOption('fa');
     await destination.locator('html[lang="fa"][dir="rtl"]').waitFor();
+    const localizedEdit = new vscode.WorkspaceEdit();
+    localizedEdit.insert(target, new vscode.Position(1, 0), '\n![fixture](https://example.invalid/missing.png)\n');
+    assert.ok(await vscode.workspace.applyEdit(localizedEdit));
+    await destination.getByRole('img', { name: /تصویر در دسترس نیست.*fixture/ }).waitFor();
+    assert.ok(await raw.save());
     assert.equal(await destination.locator('#content').getAttribute('dir'), 'ltr');
     await dialog.locator('[data-preference="widthMode"]').selectOption('full');
     await until(() => destination.locator('body').evaluate((body) => body.style.getPropertyValue('--document-width') === '100%'), 'full width setting');
@@ -238,6 +303,11 @@ async function run() {
         assert.ok(!readerActive());
         await closeTabs();
       }
+      await vscode.commands.executeCommand('vscode.openWith', diffSource, VIEW_TYPE);
+      const virtual = await findWebview(browser, 'قدیمی');
+      await virtual.locator('#files-toggle').click();
+      await virtual.locator('#files-list').getByText('File or folder unavailable').waitFor();
+      await closeTabs();
     } finally {
       sub.dispose();
     }
@@ -256,6 +326,36 @@ async function run() {
     await nestedOutside.locator('#files-back').click();
     const outsideAgain = await findWebview(browser, 'Standalone index');
     await until(() => outsideAgain.locator('#files-forward').isEnabled(), 'standalone file history remains available');
+    // A different group starts its own navigation. Moving the active tab publishes that group's context.
+    await vscode.commands.executeCommand('vscode.openWith', target, VIEW_TYPE, { viewColumn: vscode.ViewColumn.Beside });
+    const otherGroup = await findWebview(browser, 'Second document');
+    await otherGroup.locator('#files-toggle').click();
+    await otherGroup.locator('#files-breadcrumb [aria-current="page"]').getByText('دومین صفحه.md', { exact: true }).waitFor();
+    assert.equal(await otherGroup.locator('#files-back').isDisabled(), true);
+    await vscode.commands.executeCommand('workbench.action.moveEditorToPreviousGroup');
+    const moved = await findWebview(browser, 'Second document');
+    const moves = vscode.window.tabGroups.activeTabGroup;
+    assert.equal(moves.activeTab.input.uri.toString(), target.toString());
+    if (await moved.locator('#files-panel').isVisible()) {
+      await moved.locator('#files-breadcrumb [aria-current="page"]').getByText('دومین صفحه.md', { exact: true }).waitFor();
+    }
+    await closeTabs();
+
+    // Navigation of an existing sibling still works while the original buffer survives an on-disk deletion.
+    const removed = vscode.Uri.file(path.join(standalone, 'removed.md'));
+    fs.writeFileSync(removed.fsPath, '# Removed but open\n\n[Existing sibling](index.md)\n');
+    const removedDocument = await vscode.workspace.openTextDocument(removed);
+    const keepAlive = new vscode.WorkspaceEdit();
+    keepAlive.insert(removed, new vscode.Position(0, 0), '<!-- keep dirty -->\n');
+    assert.ok(await vscode.workspace.applyEdit(keepAlive));
+    await vscode.commands.executeCommand('mdReaderRtl.openViewer', removed);
+    const removedFrame = await findWebview(browser, 'Removed but open');
+    fs.unlinkSync(removed.fsPath);
+    await removedFrame.getByRole('link', { name: 'Existing sibling' }).click();
+    await findWebview(browser, 'Standalone index');
+    assert.ok(removedDocument.isDirty);
+    fs.writeFileSync(removed.fsPath, '# Removed but open\n\n[Existing sibling](index.md)\n');
+    await removedDocument.save();
     await closeTabs();
 
     console.log('Integration passed: activation, Mermaid, KaTeX, assets, outline, search, anchor navigation, live changes, Edit Source, settings and diff views.');

@@ -81,6 +81,7 @@ async function expandTree() {
         const snapshot = await tree.list(mode, 'list');
         if (snapshot.root.children.length !== 80 || !snapshot.root.limited) throw new Error('Unexpected tree limit');
         results[mode].push(performance.now() - start);
+        tree.dispose();
       }
     }
     return Object.fromEntries(Object.entries(results).map(([mode, values]) => [mode, median(values)]));

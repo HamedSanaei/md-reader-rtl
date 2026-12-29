@@ -247,7 +247,6 @@ function watchDocument(state, filePath) {
       clearTimeout(state.watchTimer);
       state.watchTimer = setTimeout(() => {
         if (state.filePath === filePath && !state.window.isDestroyed()) {
-          state.files?.documentChanged(filePath);
           renderFile(state, filePath, { preserveAnchor: true });
         }
       }, WATCH_DEBOUNCE_MS);
@@ -259,21 +258,22 @@ function watchDocument(state, filePath) {
 }
 
 function renderFile(state, filePath, options = {}) {
-  const canonical = validateLocalMarkdownFile(filePath);
+  const approved = typeof options.text === 'string' && options.preserveAnchor && filePath === state.filePath;
+  const canonical = approved ? state.filePath : validateLocalMarkdownFile(filePath);
   if (!canonical) {
     status(state, 'openInvalid');
     return false;
   }
   let text;
   try {
-    text = fs.readFileSync(canonical, 'utf8');
+    text = options.text ?? fs.readFileSync(canonical, 'utf8');
   } catch {
     status(state, 'readFailed');
     return false;
   }
 
   const directory = path.dirname(canonical);
-  const resolve = localPaths(directory);
+  const resolve = approved ? state.resolve : localPaths(directory);
   const settings = settingsFor(canonical);
   const imageTokens = new Map();
   const resolvedImages = new Map();
@@ -300,9 +300,10 @@ function renderFile(state, filePath, options = {}) {
   if (!state.files || options.newRoot) {
     const { FileNavigation, canonicalRoot, readLinkSource } = require('../src/file-navigation');
     const root = canonicalRoot(directory);
+    state.files?.dispose();
     state.files = new FileNavigation(root, readLinkSource, (source) => loadRenderer().markdownLinks(source), path.dirname);
   }
-  if (options.historyIndex !== undefined) state.files.index = options.historyIndex;
+  if (options.historyIndex !== undefined) state.files.position(options.historyIndex);
   else if (!options.preserveAnchor) state.files.record(canonical, options.anchor);
   state.filePath = canonical;
   state.resolve = resolve;
@@ -310,6 +311,7 @@ function renderFile(state, filePath, options = {}) {
   state.allowedLinks = new Set(rendered.links || []);
   state.revision += 1;
   state.lastRendered = rendered;
+  state.lastSource = text;
   state.lastSettings = settings;
   if (!state.window.isDestroyed()) {
     state.window.setTitle(`${path.basename(canonical)} — Md Reader RTL`);
@@ -324,7 +326,7 @@ function renderFile(state, filePath, options = {}) {
     headings: rendered.headings,
     revision: state.revision,
     anchor: options.anchor,
-    fileNavigationOpen: Boolean(state.files.visible),
+    fileContext: state.files.context(),
     systemTheme: systemTheme(),
     ...settings,
   });
@@ -333,6 +335,10 @@ function renderFile(state, filePath, options = {}) {
 
 function sendSettingsUpdate(state) {
   const settings = settingsFor(state.filePath);
+  if (state.filePath && state.lastSettings?.ui.locale !== settings.ui.locale) {
+    renderFile(state, state.filePath, { preserveAnchor: true, text: state.lastSource });
+    return;
+  }
   state.lastSettings = settings;
   if (!state.filePath) {
     send(state, { type: 'empty', systemTheme: systemTheme(), ...settings });
@@ -590,27 +596,46 @@ async function handleLink(state, href) {
   }
 }
 
-async function handleFileTree(state, { action, mode, id, request }) {
+function publishFiles(state, refresh = false) {
+  const fileContext = state.files?.context() ?? { sessionId: null, generation: 0, fileNavigationOpen: false };
+  send(state, { type: 'filesContext', fileContext, refresh });
+}
+
+async function handleFileTree(state, message) {
   const files = state.files;
-  if (!files) return send(state, { type: 'fileTree', request });
+  const { action, mode, id, request } = message;
+  if (!files) {
+    send(state, { type: 'fileTree', request, sessionId: null, generation: 0 });
+    return;
+  }
+  if (action === 'list' && message.sessionId === undefined) {
+    files.visible = true;
+    publishFiles(state);
+    return;
+  }
+  if (!files.matches(message)) {
+    publishFiles(state, true);
+    return;
+  }
   if (action === 'hide') { files.visible = false; return; }
   files.visible = true;
   const entry = action === 'open' ? files.open(mode, id) :
     action === 'back' || action === 'forward' ? files.step(action === 'back' ? -1 : 1) : undefined;
   if (entry) renderFile(state, entry.file, { anchor: entry.fragment, historyIndex: entry.index });
+  if (!files.matches(message)) return;
   const tree = await files.list(mode, action, id);
-  if (files === state.files) send(state, { type: 'fileTree', request, ...tree });
+  if (files === state.files && files.matches(message)) send(state, { type: 'fileTree', request, ...tree });
 }
 
-async function chooseTreeFolder(state) {
-  if (!state.files) return;
+async function chooseTreeFolder(state, message) {
+  const files = state.files;
+  if (!files?.matches(message)) return;
   const result = await dialog.showOpenDialog(state.window, {
     title: desktopLocale().t('openFolder'),
     properties: ['openDirectory'],
   });
-  if (!result.canceled && result.filePaths.length && state.files.choose(result.filePaths[0])) {
-    send(state, { type: 'refreshFiles' });
-  }
+  if (state.window.isDestroyed() || state.files !== files || !files.matches(message)) return;
+  if (!result.canceled && result.filePaths.length && files.choose(result.filePaths[0])) publishFiles(state);
 }
 
 function stateForSender(webContents) {
@@ -654,7 +679,7 @@ function registerIpc() {
           await handleFileTree(state, message);
           break;
         case 'chooseTreeFolder':
-          await chooseTreeFolder(state);
+          await chooseTreeFolder(state, message);
           break;
         case 'setMode':
           if (state.filePath) {
@@ -691,7 +716,7 @@ function registerIpc() {
           break;
       }
     } catch {
-      if (message.type === 'fileTree') send(state, { type: 'fileTree', request: message.request });
+      if (message.type === 'fileTree') publishFiles(state, true);
       status(state, 'actionFailed');
     }
   });
@@ -876,6 +901,7 @@ function createWindow(initialFile) {
   window.webContents.on('will-attach-webview', (event) => event.preventDefault());
   window.on('closed', () => {
     stopWatcher(state);
+    state.files?.dispose();
     windows.delete(id);
   });
 

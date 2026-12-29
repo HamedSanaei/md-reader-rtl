@@ -15,7 +15,7 @@ Markdown files, relative paths, diagram source, and webview/renderer messages ar
 
 A VS Code workspace document uses its containing workspace folder as the asset root; standalone VS Code files and desktop files use the document's own directory. Local path checks reject symlink escapes and Windows UNC/network shares.
 
-The file tree resolves local Markdown files within a canonical workspace or chosen local folder. It skips symlinked directory entries, revalidates targets on open, and keeps raster and print assets within their existing scopes. The renderer receives display paths and opaque identifiers. Tree messages accept a fixed action schema. Parser input and directory enumeration are bounded and begin on demand.
+The file tree resolves local Markdown files within a canonical workspace or chosen local folder. It skips symlinked directory entries, revalidates targets on open, and keeps raster and print assets within their existing scopes. The renderer receives display paths and opaque identifiers. Tree messages accept a fixed action schema and must match the current session and generation before they can act on files or history. Parser input and directory enumeration are bounded and begin on demand.
 
 Settings messages accept only supported keys, numeric ranges, locale identifiers, and sanitized font stacks. Print and PDF use bundled, embeddable prose fonts.
 

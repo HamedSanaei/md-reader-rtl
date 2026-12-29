@@ -150,5 +150,9 @@
   "commandOpen": "Md Reader RTL: ރީޑަރުގައި ހުޅުވާ",
   "legacy": "ކުރީ ސެޓިންގް",
   "svgSaved": "SVG ޑައިގްރާމް ސޭވް ވި.",
-  "closeFiles": "ފައިލް ނެވިގޭޝަން ބަންދު ކުރޭ"
+  "closeFiles": "ފައިލް ނެވިގޭޝަން ބަންދު ކުރޭ",
+  "treeMore": "އިތުރު ދައްކާ",
+  "treeTruncated": "ބަރާންޗުގެ ހަމައަށް ފޯރިއްޖެ. އަލުން ފަށަން ޓްރީ ރިފްރެޝް ކުރޭ.",
+  "previewLanguage": "ޓެސްޓް",
+  "treeSourceLimited": "ފުރަތަމަ 384 KiB އާއި 900 އަށް Markdown ލިންކް ކިޔުނީ."
 }

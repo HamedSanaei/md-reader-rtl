@@ -116,7 +116,7 @@ ${emptyState}  <main id="content" aria-label="${escape(ui.t('document'))}" data-
     field('widthValue', '<input type="range" min="10" max="100" step="1" data-preference="widthPercent" dir="ltr">'),
     number('documentWidth', 'pixels', 360, 1800, 1),
   ].join(''), 'layout')}
-  ${section('language', field('language', `<select data-preference="language">${option('auto', 'auto')}${Object.entries(languages).map(([locale, entry]) => `<option value="${locale}" lang="${locale}" dir="${entry.dir}">${entry.name}</option>`).join('')}</select>`), 'language')}
+  ${section('language', field('language', `<select data-preference="language">${option('auto', 'auto')}${Object.entries(languages).map(([locale, entry]) => `<option value="${locale}" lang="${locale}" dir="${entry.dir}"${entry.preview ? ` data-preview-name="${escape(entry.name)}"` : ''}>${escape(entry.name)}${entry.preview ? ` (${escape(ui.t('previewLanguage'))})` : ''}</option>`).join('')}</select>`), 'language')}
   ${section('navigation', select('fileNavigation', 'treeMode', [['linked', 'linked'], ['folder', 'folder']]), 'fileNavigation')}
 </dialog>
 <p id="reader-status" class="screen-reader-only" role="status"></p>

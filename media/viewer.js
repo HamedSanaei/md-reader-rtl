@@ -24,7 +24,7 @@
   const preferenceDialog = document.getElementById('reader-settings');
   const preferences = Array.from(document.querySelectorAll('[data-preference]'));
   const previewStatus = document.getElementById('font-status');
-  const staticLabels = Array.from(document.querySelectorAll('[data-text], [data-label], [data-title], [data-placeholder]'));
+  const staticLabels = Array.from(document.querySelectorAll('[data-text], [data-label], [data-title], [data-placeholder], [data-preview-name]'));
   let messages;
   let chosenFont;
   let fontPreviewRevision = 0;
@@ -44,7 +44,8 @@
   function translate(elements) {
     if (!messages) return;
     for (const element of elements) {
-      const { text, label, title, placeholder } = element.dataset;
+      const { text, label, title, placeholder, previewName } = element.dataset;
+      if (previewName) element.textContent = previewName + ' (' + t('previewLanguage', 'Preview') + ')';
       if (text && t(text)) element.textContent = t(text);
       for (const [attr, key] of [['aria-label', label], ['title', title], ['placeholder', placeholder]]) {
         if (key && t(key)) element.setAttribute(attr, t(key));
@@ -52,8 +53,16 @@
     }
   }
 
+  function translateMissingImage(element) {
+    const fallback = t('unavailableImage', 'Image unavailable');
+    const label = fallback + (element.dataset.imageAlt ? ': ' + element.dataset.imageAlt : '');
+    element.textContent = label;
+    element.setAttribute('aria-label', label);
+  }
+
   function translateDocument() {
     translate(content.querySelectorAll('[data-text], [data-label], [data-title]'));
+    for (const image of content.querySelectorAll('[data-image-alt]')) translateMissingImage(image);
     for (const title of content.querySelectorAll('.admonition > .admonition-title > strong')) {
       const kind = Array.from(title.closest('.admonition').classList).find((name) => name.startsWith('admonition-'));
       title.textContent = t(kind?.slice(11), title.textContent);
@@ -132,14 +141,7 @@
     const languageChanged = updateLanguage(data.ui);
     if (languageChanged) translateDocument();
     syncPreferences(data);
-    if (languageChanged) {
-      for (const image of content.querySelectorAll('[data-image-alt]')) {
-        const label = t('unavailableImage', 'Image unavailable') + (image.dataset.imageAlt ? ': ' + image.dataset.imageAlt : '');
-        image.textContent = label;
-        image.setAttribute('aria-label', label);
-      }
-    }
-    if (data.fileNavigation) files.change(data.fileNavigation, data.fileNavigationOpen);
+    files.change(data.fileNavigation, data.fileContext, data.refreshFiles);
     const previousSystemDark = body.classList.contains('system-dark');
     if (data.systemTheme === 'dark' || data.systemTheme === 'light') {
       body.classList.toggle('system-dark', data.systemTheme === 'dark');
@@ -177,12 +179,10 @@
 
   function missingImage(image) {
     const fallback = document.createElement('span');
-    const label = t('unavailableImage', 'Image unavailable') + (image.alt ? ': ' + image.alt : '');
     fallback.className = 'missing-image';
     fallback.dataset.imageAlt = image.alt;
-    fallback.textContent = label;
     fallback.setAttribute('role', 'img');
-    fallback.setAttribute('aria-label', label);
+    translateMissingImage(fallback);
     image.replaceWith(fallback);
   }
 
@@ -192,8 +192,8 @@
       showSettings();
     } else if (data.type === 'fileTree') {
       files.apply(data);
-    } else if (data.type === 'refreshFiles') {
-      files.refresh();
+    } else if (data.type === 'filesContext') {
+      files.change(undefined, data.fileContext, data.refresh);
     } else if (data.type === 'settings') {
       if (applySettings(data)) refreshDiagrams();
     } else if (data.type === 'empty') {

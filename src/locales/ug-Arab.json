@@ -150,5 +150,9 @@
   "commandOpen": "Md Reader RTL: ئوقۇغۇچتا ئېچىش",
   "legacy": "كونا تەڭشەك",
   "svgSaved": "SVG دىئاگراممىسى ساقلاندى.",
-  "closeFiles": "ھۆججەت يولباشلاشنى تاقاش"
+  "closeFiles": "ھۆججەت يولباشلاشنى تاقاش",
+  "treeMore": "تېخىمۇ كۆپ كۆرسەت",
+  "treeTruncated": "شاخنىڭ چېكىگە يەتتى. قايتا باشلاش ئۈچۈن دەرەخنى يېڭىلاڭ.",
+  "previewLanguage": "سىناق",
+  "treeSourceLimited": "پەقەت دەسلەپكى 384 KiB ۋە ئەڭ كۆپ 900 Markdown ئۇلانمىسى ئوقۇلدى."
 }

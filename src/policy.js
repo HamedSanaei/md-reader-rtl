@@ -54,6 +54,12 @@ function isMarkdown(file) {
   return typeof file === 'string' && /\.(?:md|markdown)$/i.test(file);
 }
 
+function validFileContext(message) {
+  return typeof message.sessionId === 'string' &&
+    /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(message.sessionId) &&
+    Number.isSafeInteger(message.generation) && message.generation >= 0;
+}
+
 function validMessage(message) {
   if (!message || typeof message !== 'object' || Array.isArray(message)) return false;
   switch (message.type) {
@@ -63,8 +69,9 @@ function validMessage(message) {
       return true;
     case 'fileTree':
       return ['linked', 'folder'].includes(message.mode) &&
-        ['list', 'refresh', 'locate', 'expand', 'open', 'back', 'forward', 'hide'].includes(message.action) &&
+        ['list', 'refresh', 'locate', 'expand', 'more', 'open', 'back', 'forward', 'hide'].includes(message.action) &&
         Number.isSafeInteger(message.request) && message.request > 0 &&
+        (validFileContext(message) || (message.action === 'list' && message.sessionId === undefined && message.generation === undefined)) &&
         (message.id === undefined || (typeof message.id === 'string' && /^\d{1,16}$/.test(message.id)));
     case 'setPreferences':
       return message.value && typeof message.value === 'object' && !Array.isArray(message.value) &&
@@ -89,4 +96,4 @@ function validMessage(message) {
   }
 }
 
-module.exports = { isMarkdown, classifyLink, isRasterPath, splitLink, validMessage, MODES, APPEARANCES };
+module.exports = { validFileContext, isMarkdown, classifyLink, isRasterPath, splitLink, validMessage, MODES, APPEARANCES };

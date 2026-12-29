@@ -138,12 +138,13 @@ test('webview navigation, multilingual search, controls and accessible themes', 
   await page.evaluate(() => document.body.classList.remove('vscode-high-contrast'));
   await fillDocument(page, '# راهنمای مطالعه\n\nمتن فارسی در کنار Markdown و مسیر فایل.\n\n## نمونه\n\nRead the setup guide before running the project.', 3);
   await page.locator('#content h1').filter({ hasText: 'راهنمای مطالعه' }).waitFor();
-  await applySettings(page, { ...readerSettings({ widthMode: 'percentage', widthPercent: 70, fontPreset: 'dastkhat', appearance: 'dark' }), ui: languagePayload('fa') });
+  const fileContext = { sessionId: '8599b350-1296-4d15-ade3-a3033027ab23', generation: 1, fileNavigationOpen: false };
+  await applySettings(page, { ...readerSettings({ widthMode: 'percentage', widthPercent: 70, fontPreset: 'dastkhat', appearance: 'dark' }), ui: languagePayload('fa'), fileContext });
   await page.locator('html[lang="fa"][dir="rtl"]').waitFor();
   await page.getByRole('button', { name: 'فایل‌ها', exact: true }).click();
   await page.waitForFunction(() => window.posts.at(-1)?.type === 'fileTree');
   await page.evaluate(() => window.postMessage({
-    type: 'fileTree', request: window.posts.at(-1).request, breadcrumb: 'پوشه/صفحه.md',
+    type: 'fileTree', ...window.posts.at(-1), breadcrumb: 'پوشه/صفحه.md',
     root: { id: '1', label: 'صفحه.md', active: true, children: [
       { id: '2', label: 'دیگر', path: './nested/دیگر.md', expandable: true },
     ] },
@@ -192,5 +193,11 @@ test('webview navigation, multilingual search, controls and accessible themes', 
     await page.screenshot({ path: path.join(capture, 'settings-en.png') });
     await page.getByRole('dialog').press('Escape');
   }
+  await fillDocument(page, '# Same language edit\n\n![alt <unsafe>](https://example.invalid/no.png)', 4);
+  await page.locator('#content h1').filter({ hasText: 'Same language edit' }).waitFor();
+  await applySettings(page, { ...readerSettings({}), ui: languagePayload('ar') });
+  await page.getByRole('img', { name: /الصورة غير متاحة/ }).waitFor();
+  await fillDocument(page, '# Same language edit 2\n\n![other](https://example.invalid/no.png)', 5);
+  await page.getByRole('img', { name: /الصورة غير متاحة.*other/ }).waitFor();
   assert.deepEqual(pageErrors, []);
 });

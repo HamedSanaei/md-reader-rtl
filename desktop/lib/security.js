@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { validMessage } = require('../../src/policy');
+const { validFileContext, validMessage } = require('../../src/policy');
 const { contained } = require('../../src/resources');
 
 const APP_SCHEME = 'mdreader';
@@ -75,7 +75,8 @@ function isTrustedSender(event) {
 
 function validDesktopMessage(message) {
   if (!message || typeof message !== 'object' || Array.isArray(message)) return false;
-  if (message.type === 'openFile' || message.type === 'chooseTreeFolder') return true;
+  if (message.type === 'openFile') return true;
+  if (message.type === 'chooseTreeFolder') return validFileContext(message);
   if (message.type === 'savePdf') {
     return Number.isSafeInteger(message.revision) && Array.isArray(message.diagrams) && message.diagrams.length <= 500;
   }

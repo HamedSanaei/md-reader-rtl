@@ -72,5 +72,87 @@ test('folder tree limits work, ignores irrelevant directories, and follows the a
   const stale = expanded.root.children[0].children[0].id;
   assert.equal(tree.choose(base), true);
   assert.equal(tree.open('folder', stale), null);
+  tree.dispose();
   assert.equal(validMessage({ type: 'fileTree', action: 'open', mode: 'folder', request: 1, id: '../secret.md' }), false);
+});
+
+test('paginates beyond a directory scan and locates files omitted from the starting page', async (t) => {
+  const { root } = workspace(t);
+  for (let i = 0; i < 920; i++) fs.writeFileSync(path.join(root, 'ignore-' + i + '.txt'), '');
+  const documents = Array.from({ length: 185 }, (_, i) => 'page-' + i + '.md');
+  for (const name of documents) fs.writeFileSync(path.join(root, name), '');
+  const tree = new FileNavigation(root, readLinkSource, markdownLinks);
+  try {
+    tree.record(path.join(root, documents[0]));
+    const first = await tree.list('folder', 'list');
+    assert.ok(first.root.children.length <= 80);
+    const loaded = new Set(first.root.children.map(({ label }) => label));
+    const late = documents.find((name) => !loaded.has(name));
+    assert.ok(late);
+    tree.record(path.join(root, late));
+    let state = await tree.list('folder', 'locate');
+    assert.ok(state.root.children.find(({ label }) => label === late).active);
+    for (let i = 0; state.root.more && i < 8; i++) {
+      state = await tree.list('folder', 'more', state.root.id);
+    }
+    assert.equal(state.root.more, false);
+    assert.equal(state.root.children.length, documents.length);
+    assert.deepEqual(new Set(state.root.children.map(({ label }) => label)), new Set(documents));
+  } finally {
+    tree.dispose();
+  }
+});
+
+test('continues linked branches and notices edits, truncation, renames and deleted targets', async (t) => {
+  const { root } = workspace(t);
+  const main = path.join(root, 'a.md');
+  const child = path.join(root, 'child.md');
+  const firstDest = path.join(root, 'initial.md');
+  const secondDest = path.join(root, 'changed.md');
+  fs.writeFileSync(main, '[Child](child.md)\n\n' +
+    Array.from({ length: 185 }, (_, i) => '[Entry](missing-' + i + '.md)').join('\n\n'));
+  fs.writeFileSync(child, '[Old](initial.md)');
+  fs.writeFileSync(firstDest, '');
+  fs.writeFileSync(secondDest, '');
+  const tree = new FileNavigation(root, readLinkSource, markdownLinks);
+  tree.record(main);
+  let state = await tree.list('linked', 'list');
+  assert.equal(state.root.children.length, 80);
+  assert.equal(state.root.more, true);
+  state = await tree.list('linked', 'more', state.root.id);
+  assert.equal(state.root.children.length, 160);
+  state = await tree.list('linked', 'more', state.root.id);
+  assert.equal(state.root.children.length, 186);
+  assert.equal(state.root.more, false);
+  const childId = state.root.children[0].id;
+  state = await tree.list('linked', 'expand', childId);
+  const existing = state.root.children[0].children[0].id;
+  assert.equal(tree.open('linked', existing).file, firstDest);
+  fs.renameSync(firstDest, path.join(root, 'renamed.md'));
+  assert.equal(tree.open('linked', existing), null);
+  fs.writeFileSync(child, '[Edited label](changed.md)');
+  await tree.list('linked', 'expand', childId);
+  state = await tree.list('linked', 'expand', childId);
+  assert.equal(state.root.children[0].children[0].label, 'Edited label');
+  assert.equal(tree.open('linked', existing), null);
+  fs.rmSync(secondDest);
+  assert.equal(tree.open('linked', state.root.children[0].children[0].id), null);
+  fs.writeFileSync(main, '[Child](child.md)\n\n' + 'x'.repeat(400 * 1024));
+  state = await tree.list('linked', 'refresh');
+  assert.equal(state.root.sourceLimited, true);
+});
+
+test('tree policy requires the current opaque context for stateful actions', (t) => {
+  const { root } = workspace(t);
+  const first = new FileNavigation(root, readLinkSource, markdownLinks);
+  const second = new FileNavigation(root, readLinkSource, markdownLinks);
+  const request = { type: 'fileTree', action: 'open', mode: 'linked', request: 1, id: '2' };
+  assert.equal(validMessage(request), false);
+  assert.equal(validMessage({ ...request, action: 'list' }), true);
+  const context = first.context();
+  assert.equal(validMessage({ ...request, ...context }), true);
+  assert.equal(first.matches(context), true);
+  assert.equal(second.matches(context), false);
+  first.record(path.join(root, 'document.md'));
+  assert.equal(first.matches(context), false);
 });

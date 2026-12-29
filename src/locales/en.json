@@ -150,5 +150,9 @@
   "commandOpen": "Md Reader RTL: Open in Viewer",
   "legacy": "Legacy preference",
   "svgSaved": "Saved SVG diagram.",
-  "closeFiles": "Close file navigation"
+  "closeFiles": "Close file navigation",
+  "treeMore": "Show more",
+  "treeTruncated": "Branch limit reached. Refresh to start again.",
+  "previewLanguage": "Preview",
+  "treeSourceLimited": "Only the first 384 KiB and up to 900 Markdown links were read."
 }
