@@ -8,7 +8,6 @@ const { classifyLink, splitLink, validMessage } = require('./policy');
 const { localPaths } = require('./resources');
 const { defaults, validPreference, readerSettings, FONT_SIZE, MIN_FONT, MAX_FONT } = require('./settings');
 const { languagePayload, localization } = require('./i18n');
-const { FileNavigation, canonicalRoot, readLinkSource, MAX_LINK_SOURCE } = require('./file-navigation');
 const { PrintFiles } = require('./print');
 
 const VIEW_TYPE = 'mdReaderRtl.viewer';
@@ -62,6 +61,14 @@ class Provider {
     return { ...settings, ui: languagePayload(settings.language, vscode.env?.language) };
   }
 
+  hostMessage(settings, key) {
+    const fallback = settings.ui.messages[key];
+    if (settings.language !== 'auto' || !vscode.l10n) return fallback;
+    const english = localization('en').messages[key];
+    const translated = vscode.l10n.t(english);
+    return translated === english ? fallback : translated;
+  }
+
   async setPreferences(config, values) {
     for (const [key, value] of Object.entries(values)) {
       if (!validPreference(key, value)) continue;
@@ -73,6 +80,7 @@ class Provider {
   }
 
   fileNavigation(document, column, root, visit = false) {
+    const { FileNavigation, canonicalRoot, readLinkSource, MAX_LINK_SOURCE } = require('./file-navigation');
     const folder = canonicalRoot(root?.fsPath);
     if (!folder) return null;
     const file = fs.realpathSync(document.uri.fsPath);
@@ -239,19 +247,19 @@ class Provider {
             if (cache && message.revision === cache.version && cache.version === document.version && lastSettings) {
               await this.print(document, resolve, message.diagrams, lastSettings);
             } else {
-              vscode.window.showInformationMessage(this.settings(document).ui.messages.changed);
+              vscode.window.showInformationMessage(this.hostMessage(this.settings(document), 'changed'));
             }
             break;
           case 'copyCode':
             await vscode.env.clipboard.writeText(message.value);
             break;
           case 'copied':
-            vscode.window.setStatusBarMessage('Md Reader RTL: ' + this.settings(document).ui.messages.copied, 3000);
+            vscode.window.setStatusBarMessage('Md Reader RTL: ' + this.hostMessage(this.settings(document), 'copied'), 3000);
             break;
         }
       } catch (error) {
         if (message.type === 'fileTree') webview.postMessage({ type: 'fileTree', request: message.request });
-        vscode.window.showWarningMessage(this.settings(document).ui.messages.actionFailed);
+        vscode.window.showWarningMessage(this.hostMessage(this.settings(document), 'actionFailed'));
       }
     });
   }
@@ -274,7 +282,7 @@ class Provider {
     if (type !== 'relative') return;
     const file = resolve(href);
     if (!file) {
-      vscode.window.showWarningMessage(this.settings(document).ui.messages.linkedMissing);
+      vscode.window.showWarningMessage(this.hostMessage(this.settings(document), 'linkedMissing'));
       return;
     }
     const { fragment } = splitLink(href);
@@ -325,7 +333,7 @@ class Provider {
     const { html, dir } = this.renderDocument(document, settings.mode, resolve, (uri) => uri.toString(), settings.ui.messages);
     const file = await this.printFiles.create({ html, dir, settings, title: path.basename(document.uri.path), diagrams });
     const opened = await vscode.env.openExternal(vscode.Uri.file(file));
-    if (!opened) vscode.window.showWarningMessage(settings.ui.messages.printBrowser + ' ' + file);
+    if (!opened) vscode.window.showWarningMessage(this.hostMessage(settings, 'printBrowser') + ' ' + file);
   }
 
   shell(webview, settings) {

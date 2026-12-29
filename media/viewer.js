@@ -62,7 +62,10 @@
 
   function updateLanguage(ui) {
     if (!ui || !ui.messages) return false;
-    if (document.documentElement.lang === ui.locale && messages) return false;
+    if (document.documentElement.lang === ui.locale && document.documentElement.dir === ui.dir) {
+      messages ||= ui.messages;
+      return false;
+    }
     messages = ui.messages;
     document.documentElement.lang = ui.locale;
     document.documentElement.dir = ui.dir;

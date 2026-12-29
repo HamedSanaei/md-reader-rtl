@@ -15,7 +15,9 @@ const languages = Object.freeze({
   'ks-Arab': { name: 'کٲشُر', dir: 'rtl' },
   dv: { name: 'ދިވެހި', dir: 'rtl' },
 });
+const nativeMessageKeys = ['actionFailed', 'changed', 'copied', 'linkedMissing', 'printBrowser'];
 const catalogs = new Map();
+const interfaces = new Map();
 
 function resolveLocale(value) {
   if (typeof value !== 'string' || value.length > 60) return 'en';
@@ -45,14 +47,17 @@ function catalog(locale) {
 
 function localization(preference, hostLocale) {
   const requested = resolveLocale(preference && preference !== 'auto' ? preference : hostLocale);
-  const translation = catalog(requested);
-  const english = catalog('en');
-  const complete = Object.keys(english).every((key) => typeof translation[key] === 'string' && translation[key].trim());
-  const locale = complete ? requested : 'en';
-  const dir = languages[locale].dir;
-  const messages = complete ? translation : english;
-  const t = (key) => messages[key] ?? key;
-  return { locale, dir, messages, t };
+  if (!interfaces.has(requested)) {
+    const translation = catalog(requested);
+    const english = catalog('en');
+    const complete = Object.keys(english).every((key) => typeof translation[key] === 'string' && translation[key].trim());
+    const locale = complete ? requested : 'en';
+    const dir = languages[locale].dir;
+    const messages = complete ? translation : english;
+    const t = (key) => messages[key] ?? key;
+    interfaces.set(requested, Object.freeze({ locale, dir, messages, t }));
+  }
+  return interfaces.get(requested);
 }
 
 function languagePayload(preference, hostLocale) {
@@ -60,4 +65,4 @@ function languagePayload(preference, hostLocale) {
   return { locale, dir, messages };
 }
 
-module.exports = { languages, resolveLocale, localization, languagePayload };
+module.exports = { languages, nativeMessageKeys, resolveLocale, localization, languagePayload };

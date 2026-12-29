@@ -1,6 +1,6 @@
 'use strict';
 const { createHash } = require('node:crypto');
-const { languages } = require('../src/i18n');
+const { languages, nativeMessageKeys, localization } = require('../src/i18n');
 const esbuild = require('esbuild');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -58,8 +58,15 @@ async function build() {
       '832df40323eedc7f242fbd47e53962d5ad4501d64571b79caa0fde9f46bd05ff') {
     throw new Error('Dastkhat v1.220 font checksum mismatch');
   }
+  const native = path.join(dist, 'l10n');
+  fs.mkdirSync(native, { recursive: true });
+  const english = localization('en').messages;
   for (const locale of Object.keys(languages)) {
     copy(path.join(root, 'src/locales', locale + '.json'), path.join(dist, 'locales', locale + '.json'));
+    const suffix = locale === 'en' ? '' : '.' + locale.toLowerCase();
+    const messages = localization(locale).messages;
+    const bundle = Object.fromEntries(nativeMessageKeys.map((key) => [english[key], messages[key]]));
+    fs.writeFileSync(path.join(native, 'bundle.l10n' + suffix + '.json'), JSON.stringify(bundle) + '\n');
   }
 
   const katex = path.join(dependencies, 'katex', 'dist');

@@ -46,7 +46,9 @@ for (const item of [
 
 for (const language of Object.keys(languages)) {
   read('extension/dist/locales/' + language + '.json');
-  if (language !== 'en') read('extension/package.nls.' + language.toLowerCase() + '.json');
+  const suffix = language === 'en' ? '' : '.' + language.toLowerCase();
+  read('extension/package.nls' + suffix + '.json');
+  read('extension/dist/l10n/bundle.l10n' + suffix + '.json');
 }
 assert.match(read('extension/dist/THIRD_PARTY_NOTICES.txt'), /Dastkhat v1\.220.+SIL OFL 1\.1/);
 const extensionEntry = archive.getEntry('extension/dist/extension.js');

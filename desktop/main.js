@@ -20,7 +20,6 @@ const {
 const { classifyLink, splitLink } = require('../src/policy');
 const { localPaths } = require('../src/resources');
 const { localization, languagePayload } = require('../src/i18n');
-const { FileNavigation, canonicalRoot, readLinkSource } = require('../src/file-navigation');
 const { FONT_SIZE } = require('../src/settings');
 const { shell: renderShellHtml } = require('../src/shell');
 const { printPage } = require('../src/print');
@@ -299,6 +298,7 @@ function renderFile(state, filePath, options = {}) {
   });
 
   if (!state.files || options.newRoot) {
+    const { FileNavigation, canonicalRoot, readLinkSource } = require('../src/file-navigation');
     const root = canonicalRoot(directory);
     state.files = new FileNavigation(root, readLinkSource, (source) => loadRenderer().markdownLinks(source), path.dirname);
   }
@@ -709,6 +709,7 @@ function registerIpc() {
 }
 
 function buildMenu() {
+  const { t } = desktopLocale();
   const activeState = () => {
     const focused = BrowserWindow.getFocusedWindow();
     if (!focused) return null;
@@ -722,25 +723,25 @@ function buildMenu() {
   };
   const template = [
     {
-      label: desktopLocale().t('file'),
+      label: t('file'),
       submenu: [
         {
-          label: desktopLocale().t('openFile'),
+          label: t('openFile'),
           accelerator: 'CmdOrCtrl+O',
           click: () => { const st = activeState(); if (st) openFileDialog(st).catch(() => {}); },
         },
         {
-          label: desktopLocale().t('newWindow'),
+          label: t('newWindow'),
           accelerator: 'CmdOrCtrl+N',
           click: () => createWindow(null),
         },
         { type: 'separator' },
         {
-          label: desktopLocale().t('editNotepad'),
+          label: t('editNotepad'),
           click: () => { const st = activeState(); if (st) openExternalEditor(st); },
         },
         {
-          label: desktopLocale().t('reveal'),
+          label: t('reveal'),
           click: () => {
             const st = activeState();
             if (st?.filePath) {
@@ -750,7 +751,7 @@ function buildMenu() {
         },
         { type: 'separator' },
         {
-          label: desktopLocale().t('print'),
+          label: t('print'),
           accelerator: 'CmdOrCtrl+P',
           click: () => {
             const st = activeState();
@@ -758,7 +759,7 @@ function buildMenu() {
           },
         },
         {
-          label: desktopLocale().t('saveAsPdf'),
+          label: t('saveAsPdf'),
           accelerator: 'CmdOrCtrl+Shift+P',
           click: () => {
             const st = activeState();
@@ -766,61 +767,61 @@ function buildMenu() {
           },
         },
         { type: 'separator' },
-        { role: 'quit', label: desktopLocale().t('exit') },
+        { role: 'quit', label: t('exit') },
       ],
     },
     {
-      label: desktopLocale().t('editMenu'),
+      label: t('editMenu'),
       submenu: [
-        { role: 'copy', label: desktopLocale().t('copy') },
-        { role: 'selectAll', label: desktopLocale().t('selectAll') },
+        { role: 'copy', label: t('copy') },
+        { role: 'selectAll', label: t('selectAll') },
       ],
     },
     {
-      label: desktopLocale().t('view'),
+      label: t('view'),
       submenu: [
         {
-          label: desktopLocale().t('settings'),
+          label: t('settings'),
           click: () => activeState()?.window.webContents.send('md-reader:message', { type: 'showSettings' }),
         },
         { type: 'separator' },
         {
-          label: desktopLocale().t('larger'),
+          label: t('larger'),
           accelerator: 'CmdOrCtrl+=',
           click: () => applyAll(() => configStore.setFontSize(configStore.data.fontSize + 1)),
         },
         {
-          label: desktopLocale().t('smaller'),
+          label: t('smaller'),
           accelerator: 'CmdOrCtrl+-',
           click: () => applyAll(() => configStore.setFontSize(configStore.data.fontSize - 1)),
         },
         {
-          label: desktopLocale().t('resetSize'),
+          label: t('resetSize'),
           accelerator: 'CmdOrCtrl+0',
           click: () => applyAll(() => configStore.setFontSize(FONT_SIZE)),
         },
         { type: 'separator' },
         {
-          label: desktopLocale().t('appearance'),
+          label: t('appearance'),
           submenu: ['auto', 'light', 'dark'].map((value) => ({
-            label: desktopLocale().t(value === 'auto' ? 'systemTheme' : value),
+            label: t(value === 'auto' ? 'systemTheme' : value),
             click: () => applyAll(() => configStore.setAppearance(value)),
           })),
         },
       ],
     },
     {
-      label: desktopLocale().t('help'),
+      label: t('help'),
       submenu: [
         {
-          label: desktopLocale().t('about'),
+          label: t('about'),
           click: () => {
             const focused = BrowserWindow.getFocusedWindow();
             dialog.showMessageBox(focused || undefined, {
               type: 'info',
-              title: desktopLocale().t('about'),
+              title: t('about'),
               message: `Md Reader RTL ${app.getVersion()}`,
-              detail: desktopLocale().t('aboutDetail'),
+              detail: t('aboutDetail'),
             }).catch(() => {});
           },
         },

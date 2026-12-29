@@ -18,3 +18,4 @@
 !media/screenshots/**
 !dist/locales/**
 !package.nls*.json
+!dist/l10n/**

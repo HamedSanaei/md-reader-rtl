@@ -242,6 +242,22 @@ async function run() {
       sub.dispose();
     }
 
+    const standalone = path.join(path.dirname(workspace), 'standalone');
+    const nested = path.join(standalone, 'پوشه');
+    fs.mkdirSync(nested, { recursive: true });
+    const index = vscode.Uri.file(path.join(standalone, 'index.md'));
+    fs.writeFileSync(index.fsPath, '# Standalone index\n\n[Open nested](<پوشه/صفحه.md#هدف>)\n');
+    fs.writeFileSync(path.join(nested, 'صفحه.md'), '# Standalone nested\n\n## هدف\n');
+    await vscode.commands.executeCommand('mdReaderRtl.openViewer', index);
+    const outside = await findWebview(browser, 'Standalone index');
+    await outside.locator('#files-toggle').click();
+    await outside.locator('#files-list button[data-action="open"]').filter({ hasText: 'Open nested' }).click();
+    const nestedOutside = await findWebview(browser, 'Standalone nested');
+    await nestedOutside.locator('#files-back').click();
+    const outsideAgain = await findWebview(browser, 'Standalone index');
+    await until(() => outsideAgain.locator('#files-forward').isEnabled(), 'standalone file history remains available');
+    await closeTabs();
+
     console.log('Integration passed: activation, Mermaid, KaTeX, assets, outline, search, anchor navigation, live changes, Edit Source, settings and diff views.');
   } finally {
     await browser.close();

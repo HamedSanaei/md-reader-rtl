@@ -272,5 +272,6 @@
     "@vscode/vsce": {
       "minimatch": "^11.0.1"
     }
-  }
+  },
+  "l10n": "./dist/l10n"
 }
