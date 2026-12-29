@@ -211,6 +211,7 @@ async function run() {
     await oldDisclosure.click();
 
     const raw = await vscode.workspace.openTextDocument(target);
+    const originalChild = raw.getText();
     await vscode.commands.executeCommand('mdReaderRtl.editSource', target);
     const changedLink = new vscode.WorkspaceEdit();
     changedLink.insert(target, new vscode.Position(raw.lineCount - 1, 0), '[Unsaved child link](نمونه.md)\n\n');
@@ -225,12 +226,15 @@ async function run() {
     const textTab = vscode.window.tabGroups.all.flatMap((group) => group.tabs)
       .find((tab) => tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === target.toString());
     assert.ok(textTab?.isDirty);
-    await vscode.window.showTextDocument(raw, { viewColumn: textTab.group.viewColumn });
-    await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
-    await until(() => !vscode.window.tabGroups.all.some((group) => group.tabs.some((tab) =>
-      tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === target.toString())), 'dirty source tab to close');
-    await vscode.commands.executeCommand('vscode.openWith', target, VIEW_TYPE, { viewColumn: column });
-    await until(() => readerActive() && activeInput().uri.toString() === target.toString(), 'reactivated target reader');
+    const undo = new vscode.WorkspaceEdit();
+    undo.replace(target, new vscode.Range(new vscode.Position(0, 0), raw.positionAt(raw.getText().length)), originalChild);
+    assert.ok(await vscode.workspace.applyEdit(undo));
+    assert.ok(await raw.save());
+    await closeTabs();
+
+    // Exercise the settings interaction in a fresh reader after verifying retained-panel navigation above.
+    await vscode.commands.executeCommand('mdReaderRtl.openViewer', target);
+    await until(() => readerActive() && activeInput().uri.toString() === target.toString(), 'target reader for localized settings');
     destination = await findWebview(browser, 'Second document');
     await destination.locator('#settings-open').click();
     const dialog = destination.locator('#reader-settings[open]');
@@ -241,7 +245,7 @@ async function run() {
     localizedEdit.insert(target, new vscode.Position(1, 0), '\n![fixture](https://example.invalid/missing.png)\n');
     assert.ok(await vscode.workspace.applyEdit(localizedEdit));
     await destination.getByRole('img', { name: /تصویر در دسترس نیست.*fixture/ }).waitFor();
-    assert.ok(await raw.save());
+    assert.ok(await (await vscode.workspace.openTextDocument(target)).save());
     assert.equal(await destination.locator('#content').getAttribute('dir'), 'ltr');
     await dialog.locator('[data-preference="widthMode"]').selectOption('full');
     await until(() => destination.locator('body').evaluate((body) => body.style.getPropertyValue('--document-width') === '100%'), 'full width setting');
