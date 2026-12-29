@@ -186,7 +186,7 @@ async function run() {
     await linked.locator('#files-back').click();
     const previous = await findWebview(browser, 'راهنمای استقرار');
     await previous.locator('#files-panel button[data-action="open"]').filter({ hasText: 'Linked section' }).click();
-    const destination = await findWebview(browser, 'Second document');
+    let destination = await findWebview(browser, 'Second document');
     await destination.locator('#files-list [aria-current="page"]').waitFor();
     const oldTreeRequest = await previous.evaluate(() => window.__readerLastTree);
     assert.ok(oldTreeRequest?.sessionId, 'capture a real message from the retained reader');
@@ -227,9 +227,14 @@ async function run() {
     assert.ok(textTab?.isDirty);
     await vscode.window.showTextDocument(raw, { viewColumn: textTab.group.viewColumn });
     await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+    await until(() => !vscode.window.tabGroups.all.some((group) => group.tabs.some((tab) =>
+      tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === target.toString())), 'dirty source tab to close');
     await vscode.commands.executeCommand('vscode.openWith', target, VIEW_TYPE, { viewColumn: column });
+    await until(() => readerActive() && activeInput().uri.toString() === target.toString(), 'reactivated target reader');
+    destination = await findWebview(browser, 'Second document');
     await destination.locator('#settings-open').click();
-    const dialog = destination.locator('#reader-settings');
+    const dialog = destination.locator('#reader-settings[open]');
+    await dialog.waitFor();
     await dialog.locator('[data-preference="language"]').selectOption('fa');
     await destination.locator('html[lang="fa"][dir="rtl"]').waitFor();
     const localizedEdit = new vscode.WorkspaceEdit();
