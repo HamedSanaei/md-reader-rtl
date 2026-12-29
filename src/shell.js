@@ -81,6 +81,13 @@ ${savePdfButton}    <div class="group" role="group" aria-label="${escape(ui.t('e
     <button id="search-close" type="button" aria-label="${escape(ui.t('closeSearch'))}" data-label="closeSearch">×</button>
   </form>
 </header>
+<p id="reader-status" class="screen-reader-only" role="status"></p>
+${desktop ? '' : `<section id="editor-recovery" class="editor-actions" hidden>
+  <span role="status" data-text="editorRecovered">${escape(ui.t('editorRecovered'))}</span>
+  <button type="button" data-recover="open">${text('editorOpenRecovered')}</button>
+  <button type="button" data-recover="copy">${text('editorCopyRecovered')}</button>
+  <button type="button" data-recover="discard">${text('editorDiscardRecovered')}</button>
+</section>`}
 <div id="reader-layout">
   <nav id="outline" aria-label="${escape(ui.t('outlineAria'))}" data-label="outlineAria" hidden>
     <div class="outline-header">
@@ -124,7 +131,6 @@ ${emptyState}  <section id="editor-pane" hidden></section>
   ${section('language', field('language', `<select data-preference="language">${option('auto', 'auto')}${Object.entries(languages).map(([locale, entry]) => `<option value="${locale}" lang="${locale}" dir="${entry.dir}"${entry.preview ? ` data-preview-name="${escape(entry.name)}"` : ''}>${escape(entry.name)}${entry.preview ? ` (${escape(ui.t('previewLanguage'))})` : ''}</option>`).join('')}</select>`), 'language')}
   ${section('navigation', select('fileNavigation', 'treeMode', [['linked', 'linked'], ['folder', 'folder']]), 'fileNavigation')}
 </dialog>
-<p id="reader-status" class="screen-reader-only" role="status"></p>
 </body>
 </html>`;
 }

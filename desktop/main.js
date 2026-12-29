@@ -255,7 +255,7 @@ function watchDocument(state, filePath) {
             if (session.refresh()) refreshDraft(session);
             else publishDraft(session);
           } else {
-            renderFile(state, filePath, { preserveAnchor: true, refreshFiles: true });
+            refreshDocument(state, { refreshFiles: true });
           }
         }
       }, WATCH_DEBOUNCE_MS);
@@ -266,13 +266,25 @@ function watchDocument(state, filePath) {
   }
 }
 
+function refreshDocument(state, options = {}) {
+  const file = state.filePath;
+  if (!file) return false;
+  const session = editSessions.get(file);
+  if (session && options.text === undefined) {
+    session.refresh();
+    publishDraft(session);
+  }
+  return renderFile(state, file, { ...options, preserveAnchor: true, text: options.text ?? session?.raw });
+}
+
 function renderFile(state, filePath, options = {}) {
-  const approved = typeof options.text === 'string' && options.preserveAnchor && filePath === state.filePath;
-  const canonical = approved ? state.filePath : validateLocalMarkdownFile(filePath);
-  if (!canonical) {
+  const approved = options.preserveAnchor && filePath === state.filePath;
+  const validated = approved && typeof options.text === 'string' ? filePath : validateLocalMarkdownFile(filePath);
+  if (!validated || approved && validated !== filePath || options.expectedCanonical && validated !== options.expectedCanonical) {
     status(state, 'openInvalid');
     return false;
   }
+  const canonical = validated;
   let text;
   try {
     text = options.text ?? editSessions.get(canonical)?.raw ?? fs.readFileSync(canonical, 'utf8');
@@ -344,6 +356,7 @@ function renderFile(state, filePath, options = {}) {
     dir: rendered.dir,
     headings: rendered.headings,
     revision: state.revision,
+    editRevision: state.renderedEditRevision,
     editorAvailable: true,
     resetEditor: switched,
     anchor: options.anchor,
@@ -367,7 +380,7 @@ function detachEditor(state) {
     editSessions.delete(session.file);
     for (const entry of windows.values()) {
       if (entry !== state && entry.filePath === session.file) {
-        renderFile(entry, session.file, { preserveAnchor: true, refreshFiles: true });
+        refreshDocument(entry, { refreshFiles: true });
       }
     }
   }
@@ -396,7 +409,7 @@ function refreshDraft(session) {
     if (editSessions.get(session.file) !== session) return;
     for (const entry of windows.values()) {
       if (entry.filePath === session.file && !entry.window.isDestroyed()) {
-        renderFile(entry, session.file, { preserveAnchor: true, text: session.raw, refreshFiles: true });
+        refreshDocument(entry, { text: session.raw, refreshFiles: true });
       }
     }
   }, 150);
@@ -435,7 +448,7 @@ function saveEditor(state) {
 }
 
 async function saveEditorAs(state, session, revision) {
-  if (state.saveAsPending) return;
+  if (state.saveAsPending) return 'stale';
   state.saveAsPending = true;
   try {
     const t = desktopLocale().t;
@@ -444,16 +457,17 @@ async function saveEditorAs(state, session, revision) {
       title: t('editorSaveAs'), defaultPath: path.join(path.dirname(session.file), filename + '-copy.md'),
       filters: [{ name: t('markdownFiles'), extensions: ['md', 'markdown'] }],
     });
-    if (result.canceled || !result.filePath || state.window.isDestroyed()) return;
+    if (result.canceled || !result.filePath || state.window.isDestroyed()) return 'cancelled';
     if (state.editSession !== session || revision !== session.revision) {
-      status(state, 'changed');
-      return;
+      return 'stale';
     }
     const saved = session.saveAs(result.filePath, (file) =>
       [...windows.values()].some((entry) => entry.filePath === file));
-    if (renderFile(state, saved, { newRoot: true })) status(state, 'editorSaved');
-  } catch {
-    status(state, 'editorSaveFailed');
+    if (!renderFile(state, saved, { newRoot: true, expectedCanonical: saved })) return 'failed';
+    status(state, 'editorSaved');
+    return 'saved';
+  } catch (error) {
+    return error.code === 'EEXIST' ? 'exists' : 'failed';
   } finally {
     state.saveAsPending = false;
   }
@@ -504,16 +518,15 @@ async function leaveDocument(state, action) {
 async function openDocument(state, candidate, options) {
   const canonical = validateLocalMarkdownFile(candidate);
   if (!canonical) { status(state, 'openInvalid'); return false; }
-  if (canonical === state.filePath) return renderFile(state, canonical, options);
-  return leaveDocument(state, () => renderFile(state, canonical, options));
+  const approved = { ...options, expectedCanonical: canonical };
+  if (canonical === state.filePath) return renderFile(state, canonical, approved);
+  return leaveDocument(state, () => renderFile(state, canonical, approved));
 }
 
 function sendSettingsUpdate(state) {
   const settings = settingsFor(state.filePath);
   if (state.filePath && state.lastSettings?.ui.locale !== settings.ui.locale) {
-    renderFile(state, state.filePath, {
-      preserveAnchor: true, text: editSessions.get(state.filePath)?.raw ?? state.lastSource,
-    });
+    refreshDocument(state);
     return;
   }
   state.lastSettings = settings;
@@ -840,7 +853,7 @@ function registerIpc() {
             state.pendingFile = null;
             renderFile(state, initial);
           } else if (state.filePath) {
-            renderFile(state, state.filePath, { preserveAnchor: true });
+            refreshDocument(state);
             if (state.editSession) sendEditor(state, state.editSession);
           } else {
             sendSettingsUpdate(state);
@@ -863,7 +876,7 @@ function registerIpc() {
         case 'setMode':
           if (state.filePath) {
             safeSavePreference(state, () => configStore.setMode(state.filePath, message.value));
-            renderFile(state, state.filePath, { preserveAnchor: true });
+            refreshDocument(state);
           }
           break;
         case 'setFontSize':
@@ -881,23 +894,44 @@ function registerIpc() {
           enterEditor(state, 'raw');
           break;
         case 'editorMode':
-          if (!state.leaving && !state.saveAsPending) enterEditor(state, message.value);
+          if (message.value === 'reader' && state.editSession?.conflict) status(state, 'editorConflict');
+          else if (!state.leaving && !state.saveAsPending) enterEditor(state, message.value);
           break;
         case 'editorEdit': {
           const session = state.editSession;
           if (!session || message.session !== session.id || state.leaving && !state.editorFlush) break;
           const accepted = session.edit(message.revision, message.change);
-          sendEditor(state, session, { request: message.request, accepted });
+          state.lastEditorAck = { session: session.id, request: message.request, accepted };
+          sendEditor(state, session, state.lastEditorAck);
           if (accepted) refreshDraft(session);
           break;
         }
         case 'editorSave':
         case 'editorSaveAs': {
           const session = state.editSession;
-          if (state.leaving || state.saveAsPending || !session || message.session !== session.id) break;
-          if (message.revision !== session.revision) { sendEditor(state, session); break; }
-          if (message.type === 'editorSave') saveEditor(state);
-          else await saveEditorAs(state, session, message.revision);
+          let result = 'stale';
+          if (!state.leaving && !state.saveAsPending && session?.id === message.session) {
+            if (message.revision !== session.revision) sendEditor(state, session);
+            else if (message.type === 'editorSave') result = saveEditor(state) ? 'saved' : 'failed';
+            else result = await saveEditorAs(state, session, message.revision);
+          }
+          state.lastSaveResult = { type: 'editorSaveResult', session: message.session, request: message.request, result };
+          send(state, state.lastSaveResult);
+          break;
+        }
+        case 'editorSync': {
+          const session = state.editSession;
+          if (!session || session.id !== message.session) break;
+          if (message.editRequest) {
+            const previous = state.lastEditorAck;
+            const accepted = previous?.session === session.id && previous.request === message.editRequest && previous.accepted;
+            sendEditor(state, session, { request: message.editRequest, accepted });
+          }
+          if (message.saveRequest && !state.saveAsPending) {
+            const previous = state.lastSaveResult;
+            const result = previous?.session === session.id && previous.request === message.saveRequest ? previous.result : 'stale';
+            send(state, { type: 'editorSaveResult', session: session.id, request: message.saveRequest, result });
+          }
           break;
         }
         case 'editorFlushed':

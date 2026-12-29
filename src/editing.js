@@ -1,6 +1,8 @@
 'use strict';
 
 const MAX_EDIT_LENGTH = 8_000_000;
+const MAX_VISUAL_LENGTH = 128 * 1024;
+const MAX_VISUAL_RECOVERY = MAX_VISUAL_LENGTH * 4;
 const EDIT_MODES = ['reader', 'raw', 'visual'];
 
 function normalizeSource(text) {
@@ -60,14 +62,26 @@ function physicalOffset(source, logicalOffset) {
 function validEditorMessage(message) {
   const validSession = () => typeof message.session === 'string' && /^[0-9a-f-]{36}$/.test(message.session);
   const versioned = () => validSession() && Number.isSafeInteger(message.revision) && message.revision >= 0;
+  const positive = (value) => Number.isSafeInteger(value) && value > 0;
   switch (message.type) {
     case 'editorMode': return EDIT_MODES.includes(message.value);
-    case 'editorEdit': return versioned() && Number.isSafeInteger(message.request) &&
-      message.request > 0 && validChange(message.change);
-    case 'editorSave': return versioned();
+    case 'editorEdit': return versioned() && positive(message.request) &&
+      (message.sequence === undefined || positive(message.sequence)) && validChange(message.change);
+    case 'editorSave': return versioned() && positive(message.request);
     case 'editorCopyDraft': return validSession() && typeof message.value === 'string' && message.value.length <= MAX_EDIT_LENGTH;
+    case 'editorDraft': return versioned() && positive(message.sequence) && typeof message.value === 'string' &&
+      message.value.length <= MAX_VISUAL_LENGTH &&
+      (message.attempt === undefined || typeof message.attempt === 'string' && message.attempt.length <= MAX_VISUAL_RECOVERY);
+    case 'editorDiscardDraft': return validSession();
+    case 'editorSync': return validSession() &&
+      (message.editRequest === undefined || positive(message.editRequest)) &&
+      (message.saveRequest === undefined || positive(message.saveRequest));
+    case 'editorRecover': return validSession() && ['copy', 'open', 'discard'].includes(message.action);
     default: return false;
   }
 }
 
-module.exports = { MAX_EDIT_LENGTH, applicableChange, applyChange, minimalChange, normalizeSource, physicalOffset, validEditorMessage };
+module.exports = {
+  MAX_EDIT_LENGTH, MAX_VISUAL_LENGTH, MAX_VISUAL_RECOVERY, applicableChange, applyChange,
+  minimalChange, normalizeSource, physicalOffset, validEditorMessage,
+};

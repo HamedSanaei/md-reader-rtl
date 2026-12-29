@@ -102,8 +102,20 @@ async function run() {
               value: (...args) => {
                 const api = acquire(...args);
                 window.__readerPost = api.postMessage;
+                window.addEventListener('message', (event) => {
+                  if (event.data?.type === 'editorDraftReceipt') window.__lastDraftReceipt = event.data;
+                });
                 return { ...api, postMessage(message, ...options) {
                   if (message.type === 'fileTree') window.__readerLastTree = message;
+                  if (message.type === 'editorDraft') window.__lastDraftSequence = message.sequence;
+                  if (message.type === 'editorEdit' && window.__onlyFirstVisualEdit) {
+                    window.__visualEditCount = (window.__visualEditCount || 0) + 1;
+                    if (window.__visualEditCount > 1) return;
+                  }
+                  if (message.type === 'editorEdit' && window.__holdVisualEdit) {
+                    window.__heldVisualEdit = message;
+                    return;
+                  }
                   return api.postMessage(message, ...options);
                 } };
               },
@@ -273,6 +285,7 @@ async function run() {
     await editable.pressSequentially(marker);
     await until(() => visualDocument.getText().includes(marker), 'visual text reaches native TextDocument');
     assert.ok(visualDocument.isDirty, 'the native document owns the unsaved edit');
+    await reopened.locator('#editor-pane[aria-busy="false"]').waitFor();
     await reopened.locator('#read-mode').click();
     await reopened.locator('#content').getByText(marker, { exact: true }).waitFor();
     await reopened.getByRole('button', { name: 'Edit Source' }).click();
@@ -286,6 +299,121 @@ async function run() {
     await closeTabs();
     // Let VS Code's close/reopen event window settle before performing a separate open.
     await sleep(350);
+
+    let recoveryFile = vscode.Uri.file(path.join(workspace, 'recovery.md'));
+    const recoveryOriginal = '# Recovery fixture\n\nOriginal paragraph\n';
+    fs.writeFileSync(recoveryFile.fsPath, recoveryOriginal);
+    const openRecovery = async () => {
+      await vscode.commands.executeCommand('mdReaderRtl.openViewer', recoveryFile);
+      return findWebview(browser, 'Recovery fixture');
+    };
+    const startRecoveryEdit = async () => {
+      const frame = await openRecovery();
+      await frame.evaluate(() => {
+        window.addEventListener('message', (event) => {
+          if (event.data?.type === 'editorState' && event.data.request && window.__holdVisualAck) {
+            window.__heldVisualAck = event.data;
+            event.stopImmediatePropagation();
+          }
+        }, true);
+      });
+      await frame.locator('#visual-mode').click();
+      await frame.locator('#markdown-visual').getByText('Original paragraph', { exact: true }).click();
+      return frame;
+    };
+    let recoveryFrame = await startRecoveryEdit();
+    const insertPlainText = (locator, value) => locator.evaluate((element, content) => {
+      const data = new DataTransfer();
+      data.setData('text/plain', content);
+      element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    }, value);
+    await recoveryFrame.evaluate(() => {
+      window.__holdVisualAck = true;
+      window.__onlyFirstVisualEdit = true;
+    });
+    const pending = recoveryFrame.locator('.ProseMirror');
+    await pending.press('End');
+    await insertPlainText(pending, ' A');
+    await recoveryFrame.waitForFunction(() => Boolean(window.__heldVisualAck));
+    await insertPlainText(pending, ' B');
+    await recoveryFrame.waitForFunction(() =>
+      window.__lastDraftSequence >= 2 && window.__lastDraftReceipt?.sequence === window.__lastDraftSequence &&
+      window.__lastDraftReceipt.retained, undefined, { timeout: 5000 });
+    let recoveryDocument = await vscode.workspace.openTextDocument(recoveryFile);
+    await until(() => recoveryDocument.getText().includes(' A'), 'first accepted Visual edit');
+    assert.equal(recoveryDocument.lineAt(2).text, 'Original paragraph A');
+    if (recoveryDocument.isDirty) await recoveryDocument.save();
+    await until(() => !recoveryDocument.isDirty, 'saving only the first accepted Visual edit');
+    await closeTabs();
+    recoveryFrame = await openRecovery();
+    const copyRecovery = recoveryFrame.getByRole('button', { name: 'Copy recovered draft', exact: true });
+    await copyRecovery.click({ timeout: 4500 });
+    assert.match(await vscode.env.clipboard.readText(), /Original paragraph A B/);
+    assert.doesNotMatch(recoveryDocument.getText(), / A B/);
+    await recoveryFrame.getByRole('button', { name: 'Discard recovered draft', exact: true }).click();
+    await closeTabs();
+
+    recoveryFile = vscode.Uri.file(path.join(workspace, 'recovery-stale.md'));
+    fs.writeFileSync(recoveryFile.fsPath, recoveryOriginal);
+    recoveryFrame = await startRecoveryEdit();
+    await recoveryFrame.evaluate(() => { window.__holdVisualEdit = true; });
+    await recoveryFrame.locator('.ProseMirror').press('End');
+    await insertPlainText(recoveryFrame.locator('.ProseMirror'), ' draft');
+    await recoveryFrame.waitForFunction(() => Boolean(window.__heldVisualEdit));
+    recoveryDocument = await vscode.workspace.openTextDocument(recoveryFile);
+    const competing = new vscode.WorkspaceEdit();
+    competing.replace(recoveryFile, recoveryDocument.lineAt(2).range, 'Newer native text');
+    assert.ok(await vscode.workspace.applyEdit(competing));
+    assert.ok(await recoveryDocument.save());
+    await recoveryFrame.evaluate(() => window.__readerPost(window.__heldVisualEdit));
+    await recoveryFrame.getByRole('button', { name: 'Copy draft', exact: true }).waitFor();
+    await closeTabs();
+    recoveryFrame = await openRecovery();
+    await recoveryFrame.getByRole('button', { name: 'Copy recovered draft', exact: true }).click();
+    assert.match(await vscode.env.clipboard.readText(), /Original paragraph draft/);
+    assert.match(recoveryDocument.getText(), /Newer native text/);
+    await recoveryFrame.getByRole('button', { name: 'Discard recovered draft', exact: true }).click();
+    await closeTabs();
+
+    const simultaneous = vscode.Uri.file(path.join(workspace, 'simultaneous.md'));
+    fs.writeFileSync(simultaneous.fsPath, '# Shared views\n\nOriginal paragraph\n');
+    await vscode.commands.executeCommand('mdReaderRtl.openViewer', simultaneous);
+    const firstGroup = vscode.window.tabGroups.activeTabGroup.viewColumn;
+    const firstView = await findWebview(browser, 'Shared views');
+    await firstView.locator('#visual-mode').click();
+    await firstView.locator('#markdown-visual').getByText('Original paragraph').waitFor();
+    await vscode.commands.executeCommand('vscode.openWith', simultaneous, VIEW_TYPE, { viewColumn: vscode.ViewColumn.Beside });
+    const secondGroup = vscode.window.tabGroups.activeTabGroup.viewColumn;
+    assert.notEqual(secondGroup, firstGroup);
+    const secondView = await until(async () => {
+      for (const page of browser.contexts().flatMap((context) => context.pages())) {
+        for (const candidate of page.frames()) {
+          if (candidate !== firstView && await candidate.locator('#content h1', { hasText: 'Shared views' }).isVisible().catch(() => false)) return candidate;
+        }
+      }
+      return null;
+    }, 'a second visible custom editor');
+    await secondView.locator('#visual-mode').click();
+    await secondView.locator('#markdown-visual').getByText('Original paragraph').click();
+    const secondEditor = secondView.locator('.ProseMirror');
+    await secondEditor.press('End');
+    await insertPlainText(secondEditor, ' shared');
+    await secondEditor.press('Control+s');
+    await until(() => fs.readFileSync(simultaneous.fsPath, 'utf8').includes('paragraph shared'), 'Ctrl+S after a Visual change');
+    await firstView.locator('#markdown-visual').getByText('Original paragraph shared').waitFor();
+
+    await vscode.commands.executeCommand('mdReaderRtl.editSource', simultaneous);
+    const sharedDocument = await vscode.workspace.openTextDocument(simultaneous);
+    await vscode.commands.executeCommand('undo');
+    await until(() => !sharedDocument.getText().includes('paragraph shared'), 'native undo of Visual WorkspaceEdit');
+    await vscode.commands.executeCommand('redo');
+    await until(() => sharedDocument.getText().includes('paragraph shared'), 'native redo of Visual WorkspaceEdit');
+    if (sharedDocument.isDirty) await sharedDocument.save();
+    await vscode.commands.executeCommand('vscode.openWith', target, VIEW_TYPE, { viewColumn: firstGroup });
+    await findWebview(browser, 'Second document');
+    await vscode.commands.executeCommand('vscode.openWith', simultaneous, VIEW_TYPE, { viewColumn: firstGroup });
+    await firstView.locator('#markdown-visual').getByText('Original paragraph shared').waitFor();
+    await closeTabs();
 
     await vscode.commands.executeCommand('vscode.open', file);
     await until(readerHasReplacedText, 'reader reopened after edit source');
@@ -420,7 +548,7 @@ async function run() {
     await removedDocument.save();
     await closeTabs();
 
-    console.log('Integration passed: activation, Mermaid, KaTeX, assets, outline, search, anchor navigation, visual edits, Edit Source, settings and diff views.');
+    console.log('Integration passed: reader, offline assets, navigation, Visual draft recovery after close, native conflict, simultaneous views, hide/reveal, Ctrl+S, native undo/redo, Edit Source and diff views.');
   } finally {
     await browser.close();
   }

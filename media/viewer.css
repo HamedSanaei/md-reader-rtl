@@ -210,6 +210,11 @@ button[aria-pressed="true"], button[aria-expanded="true"] {
   font: 13px/1.35 var(--vscode-font-family, system-ui), sans-serif;
 }
 .editor-status { margin-block: .6rem; color: var(--muted); font-size: .85em; }
+#editor-recovery, #reader-status:not(.screen-reader-only):not(:empty) {
+  margin: .45rem .75rem;
+  padding: .4rem .6rem;
+  border-inline-start: 3px solid var(--accent);
+}
 #editor-pane textarea {
   display: block;
   inline-size: 100%;

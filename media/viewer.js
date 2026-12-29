@@ -20,9 +20,24 @@
   const outlineToggle = document.getElementById('outline-toggle');
   const searchToggle = document.getElementById('search-toggle');
   const status = document.getElementById('reader-status');
+  const recovery = document.getElementById('editor-recovery');
+  let editor;
+  let recoveredSession;
   const settings = { fontSize: 17, appearance: 'auto', fontFamily: '' };
-  const post = (type, value) => vscode.postMessage({ type, value });
-  const notify = (text) => { status.textContent = text; };
+  function sendNavigation(message) {
+    const moves = message.type === 'openFile' || message.type === 'link' ||
+      message.type === 'fileTree' && ['open', 'back', 'forward'].includes(message.action);
+    if (!moves || !editor || editor.canSwitch()) vscode.postMessage(message);
+  }
+  const post = (type, value) => sendNavigation({ type, value });
+  const openSource = () => {
+    if (vscode.isDesktop) post('editorMode', 'raw');
+    else post('editSource');
+  };
+  const notify = (text, visible = false) => {
+    status.classList.toggle('screen-reader-only', !visible);
+    status.textContent = text;
+  };
   const preferenceDialog = document.getElementById('reader-settings');
   const preferences = Array.from(document.querySelectorAll('[data-preference]'));
   const previewStatus = document.getElementById('font-status');
@@ -32,8 +47,9 @@
   let fontPreviewRevision = 0;
   let fontAvailable;
   const t = (key, fallback = '') => messages?.[key] || fallback;
-  const navigation = globalThis.MdReaderNavigation.createNavigation(content, vscode, notify, t);
-  const files = globalThis.MdReaderNavigation.createFiles(vscode, t);
+  const navigationHost = { ...vscode, postMessage: sendNavigation };
+  const navigation = globalThis.MdReaderNavigation.createNavigation(content, navigationHost, notify, t);
+  const files = globalThis.MdReaderNavigation.createFiles(navigationHost, t);
   const resets = {
     openByDefault: { openByDefault: true },
     appearance: { appearance: 'auto' },
@@ -128,7 +144,7 @@
 
   const diagrams = globalThis.MdReaderDiagrams;
   let renderRevision;
-  let editor;
+  let renderedEditRevision;
   let editorImport;
 
   function setDocumentControlsEnabled(enabled) {
@@ -206,6 +222,7 @@
       editor?.reset();
       applySettings(data);
       renderRevision = undefined;
+      renderedEditRevision = undefined;
       content.innerHTML = '';
       content.hidden = true;
       if (emptyState) emptyState.hidden = false;
@@ -215,6 +232,7 @@
       if (data.resetEditor) editor?.reset();
       applySettings(data);
       renderRevision = data.revision;
+      renderedEditRevision = data.editRevision ?? data.revision;
       content.hidden = false;
       if (emptyState) emptyState.hidden = true;
       setDocumentControlsEnabled(true);
@@ -231,6 +249,13 @@
       editor?.previewUpdated();
     } else if (data.type === 'editorState' && editorImport) {
       editorImport.then((active) => active?.receive(data));
+    } else if (data.type === 'editorSaveResult') {
+      editor?.saveResult(data);
+    } else if (data.type === 'editorDraftReceipt') {
+      editor?.draftReceipt(data);
+    } else if (data.type === 'editorRecovery' && recovery) {
+      recoveredSession = data.session;
+      recovery.hidden = !recoveredSession;
     } else if (data.type === 'editorFlush' || data.type === 'editorUnfreeze' || data.type === 'editorIntent') {
       if (editor) editor.hostAction(data);
       else if (data.type === 'editorFlush') vscode.postMessage({ type: 'editorFlushed', token: data.token, ok: true });
@@ -256,15 +281,20 @@
   fontUp.addEventListener('click', () => post('setFontSize', settings.fontSize + 1));
   appearance.addEventListener('change', () => post('setAppearance', appearance.value));
   if (!vscode.isDesktop) editButton.addEventListener('click', () => {
-    if (!editor || editor.canSwitch('raw')) post('editSource');
+    if (!editor || editor.canSwitch()) openSource();
   });
+  for (const button of recovery?.querySelectorAll('[data-recover]') ?? []) {
+    button.addEventListener('click', () => {
+      if (recoveredSession) vscode.postMessage({ type: 'editorRecover', session: recoveredSession, action: button.dataset.recover });
+    });
+  }
   for (const button of document.querySelectorAll('[data-edit-mode]')) {
     button.addEventListener('click', async () => {
       const mode = button.dataset.editMode;
       if (mode === 'reader' && !editorImport) return;
       if (!editorImport) {
         editorImport = import(body.dataset.editorModule).then(({ createEditor }) => {
-          editor = createEditor({ host: vscode, content, t, notify });
+          editor = createEditor({ host: vscode, content, t, notify: (text) => notify(text, true), openSource });
           return editor;
         }).catch(() => {
           editorImport = null;
@@ -273,22 +303,23 @@
         });
       }
       const active = await editorImport;
-      if (active?.canSwitch(mode)) post('editorMode', mode);
+      if (active?.canSwitch({ reader: mode === 'reader' })) post('editorMode', mode);
     });
   }
   openFile?.addEventListener('click', () => post('openFile'));
   emptyOpen?.addEventListener('click', () => post('openFile'));
 
   async function requestDocumentExport(type, button) {
-    if (renderRevision === undefined) return;
+    if (renderRevision === undefined || editor && !editor.canSwitch({ exporting: true, editRevision: renderedEditRevision })) return;
     editor?.showPreview();
     button.disabled = true;
     const revision = renderRevision;
     try {
       let images = [];
       if (diagrams) images = await diagrams.exportAll(content).catch(() => []);
-      if (images === null || revision !== renderRevision) {
-        notify(t('pdfChanged', 'The document changed while preparing PDF. Select Print again.'));
+      if (images === null || revision !== renderRevision ||
+          editor && !editor.canSwitch({ exporting: true, editRevision: renderedEditRevision })) {
+        notify(t('pdfChanged', 'The document changed while preparing PDF. Select Print again.'), true);
         return;
       }
       vscode.postMessage({ type, diagrams: images, revision });
@@ -415,7 +446,7 @@
     event.preventDefault();
     const href = link.getAttribute('href');
     if (!href.startsWith('#')) {
-      vscode.postMessage({ type: 'link', href });
+      sendNavigation({ type: 'link', href });
       return;
     }
     let anchor;

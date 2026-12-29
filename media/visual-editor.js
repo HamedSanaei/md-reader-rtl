@@ -6,8 +6,10 @@ import { history, redo, undo } from 'prosemirror-history';
 import { keymap } from 'prosemirror-keymap';
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from 'prosemirror-schema-list';
 import { addColumnAfter, addRowAfter, deleteColumn, deleteRow, deleteTable, goToNextCell, tableEditing } from 'prosemirror-tables';
-import { safeImage, safeLink, schema, serializeMarkdown, sourceBlocks } from './visual-markdown';
+import { originalCells, preservesBlockNeighbors, safeImage, safeLink, schema, serializeMarkdown, sourceBlocks } from './visual-markdown';
+import editing from '../src/editing';
 
+const { MAX_VISUAL_LENGTH } = editing;
 const nodes = schema.nodes;
 const marks = schema.marks;
 const viewSerializer = DOMSerializer.fromSchema(schema);
@@ -63,12 +65,13 @@ function keyBindings() {
   };
 }
 
-export function createVisualEditor(container, onChange, t, showPreview) {
+export function createVisualEditor(container, onChange, onProblem, t, showPreview) {
   let source = '';
   let selected;
   let view;
   let composing = false;
   let rawSelection;
+  let blocked = false;
   const bar = document.createElement('div');
   bar.className = 'visual-formatting';
   bar.setAttribute('role', 'group');
@@ -219,13 +222,55 @@ export function createVisualEditor(container, onChange, t, showPreview) {
     view?.setProps({ attributes: { 'aria-label': t('editorVisual'), dir: 'auto', spellcheck: 'false' } });
   }
 
-  function updateBlock(text) {
-    if (text === selected.raw) return;
+  function updateBlock(text, original = false) {
     const before = source.slice(0, selected.start);
-    const join = selected.append && text && before && !before.endsWith('\n\n') ? before.endsWith('\n') ? '\n' : '\n\n' : '';
-    source = before + join + text + source.slice(selected.end);
-    selected.end = selected.start + join.length + text.length;
+    const after = source.slice(selected.end);
+    // Keep newly formatted blocks separate even when the original only had one line break.
+    const prefix = original || !text || !before || /\n[ \t]*\n$/.test(before) ? '' :
+      selected.append ? before.endsWith('\n') ? '\n' : '\n\n' : before.endsWith('\n') ? '\n' : '';
+    const suffix = !original && text && /^\n[ \t]*\S/.test(after) ? '\n' : '';
+    const replacement = prefix + text + suffix;
+    const previous = selected.element.previousElementSibling?.block;
+    const nextBlock = selected.element.nextElementSibling?.block;
+    const left = previous?.start ?? 0;
+    const right = nextBlock?.end ?? source.length;
+    const oldBlock = source.slice(selected.start, selected.end);
+    const delta = replacement.length - (selected.end - selected.start);
+    if (source.length + delta > MAX_VISUAL_LENGTH) throw new Error('Visual source budget exceeded');
+    if (replacement === oldBlock) return false;
+    if (!preservesBlockNeighbors(source.slice(left, selected.start), oldBlock, replacement,
+      source.slice(selected.end, right), left === 0)) throw new Error('Changing this block would change a neighbor');
+    source = before + replacement + after;
+    selected.end = selected.start + replacement.length;
     selected.raw = text;
+    selected.prefix = prefix.length;
+    selected.suffix = suffix.length;
+    for (let next = selected.element.nextElementSibling; next; next = next.nextElementSibling) {
+      next.block.start += delta;
+      next.block.end += delta;
+    }
+    return true;
+  }
+
+  function updateOpaque(value) {
+    // Source changes are explicit and do not go through the Visual serializer.
+    const { start, end } = selected;
+    const next = source.slice(0, start) + value + source.slice(end);
+    if (next.length > MAX_VISUAL_LENGTH) {
+      blocked = true;
+      onProblem(value);
+      return;
+    }
+    const delta = value.length - (end - start);
+    selected.end = start + value.length;
+    selected.raw = value;
+    source = next;
+    for (let entry = selected.element.nextElementSibling; entry; entry = entry.nextElementSibling) {
+      entry.block.start += delta;
+      entry.block.end += delta;
+    }
+    blocked = false;
+    onProblem(null);
     onChange(source);
   }
 
@@ -239,10 +284,9 @@ export function createVisualEditor(container, onChange, t, showPreview) {
     textarea.addEventListener('compositionstart', () => { composing = true; });
     textarea.addEventListener('compositionend', () => {
       composing = false;
-      updateBlock(textarea.value);
-      onChange(source);
+      updateOpaque(textarea.value);
     });
-    textarea.addEventListener('input', () => { if (!composing) updateBlock(textarea.value); });
+    textarea.addEventListener('input', () => { if (!composing) updateOpaque(textarea.value); });
     entry.replaceChildren(textarea);
     rawSelection = textarea;
     textarea.focus();
@@ -255,15 +299,32 @@ export function createVisualEditor(container, onChange, t, showPreview) {
   }
 
   function openBlock(entry, coordinates) {
-    if (!entry || composing || (entry === selected?.element)) return;
-    const position = entry.block.start;
+    if (!entry || composing || blocked || entry === selected?.element) return;
     if (selected) {
-      drawBlocks();
-      entry = [...blocks.children].find((candidate) => candidate.block.start <= position && candidate.block.end >= position) ||
-        [...blocks.children].find((candidate) => candidate.block.start > position) || blocks.lastElementChild;
+      const prior = selected.element;
+      if (rawSelection && selected.raw !== selected.originalRaw) {
+        const target = entry.block;
+        if (!drawBlocks()) return;
+        entry = target.append ? blocks.lastElementChild : [...blocks.children].find(({ block }) =>
+          !block.append && block.start <= target.start && target.start < block.end);
+      } else {
+        const { append, raw, start, end, prefix, suffix } = selected;
+        const doc = view?.state.doc ?? selected.doc;
+        view?.destroy();
+        view = selected = rawSelection = null;
+        if (raw || append) {
+          const emptyAppend = append && !raw;
+          prior.block = { start: start + prefix, end: end - suffix, raw, doc, append: emptyAppend };
+          paintBlock(prior);
+          if (append && !emptyAppend) blocks.append(createBlock(appendBlock()));
+        } else prior.remove();
+      }
     }
     if (!entry) return;
-    selected = { ...entry.block, element: entry };
+    selected = {
+      ...entry.block, element: entry, originalRaw: entry.block.raw, originalDoc: entry.block.doc,
+      cells: originalCells(entry.block.raw, entry.block.doc), prefix: 0, suffix: 0,
+    };
     entry.classList.add('selected');
     entry.removeAttribute('tabindex');
     if (!selected.doc) { activateOpaque(entry); return; }
@@ -281,7 +342,7 @@ export function createVisualEditor(container, onChange, t, showPreview) {
           setTimeout(() => {
             if (view !== editor) return;
             composing = false;
-            onChange(source);
+            if (!blocked) onChange(source);
           }, 40);
           return false;
         },
@@ -290,7 +351,7 @@ export function createVisualEditor(container, onChange, t, showPreview) {
       handlePaste(editor, event) {
         const text = event.clipboardData?.getData('text/plain');
         event.preventDefault();
-        if (text && text.length <= 1_000_000 && !text.includes('\0')) {
+        if (text && text.length <= MAX_VISUAL_LENGTH && !text.includes('\0')) {
           editor.dispatch(editor.state.tr.insertText(text.replace(/\r\n?/g, '\n')));
         }
         return true;
@@ -298,7 +359,20 @@ export function createVisualEditor(container, onChange, t, showPreview) {
       handleDrop(_editor, event) { event.preventDefault(); event.stopPropagation(); return true; },
       dispatchTransaction(transaction) {
         view.updateState(view.state.apply(transaction));
-        if (transaction.docChanged) updateBlock(serializeMarkdown(view.state.doc));
+        if (transaction.docChanged) {
+          const doc = view.state.doc;
+          try {
+            const original = doc.eq(selected.originalDoc);
+            const text = original ? selected.originalRaw : serializeMarkdown(doc, selected.cells);
+            const changed = updateBlock(text, original);
+            blocked = false;
+            onProblem(null);
+            if (changed) onChange(source);
+          } catch {
+            blocked = true;
+            onProblem(JSON.stringify({ start: selected.start, source: selected.raw, visualBlock: doc.toJSON() }, null, 2));
+          }
+        }
         refreshToolbar();
       },
     });
@@ -310,20 +384,12 @@ export function createVisualEditor(container, onChange, t, showPreview) {
     refreshToolbar();
   }
 
-  function drawBlocks() {
-    view?.destroy();
-    view = selected = rawSelection = null;
-    sourceNotice.hidden = true;
-    blocks.replaceChildren();
-    const models = sourceBlocks(source);
-    models.push({ start: source.length, end: source.length, raw: '', append: true, doc: nodes.doc.createAndFill() });
-    const fragment = document.createDocumentFragment();
-    for (const block of models) {
-      const element = document.createElement('section');
-      element.tabIndex = 0;
-      element.className = 'visual-block';
-      element.block = block;
-      if (block.append || !block.doc) {
+  function paintBlock(element) {
+    const { block } = element;
+    element.classList.remove('selected');
+    element.tabIndex = 0;
+    element.replaceChildren();
+    if (block.append || !block.doc) {
         const label = block.append ? 'editorNewBlock' : 'editorOpaque';
         const control = document.createElement('button');
         control.type = 'button';
@@ -336,29 +402,52 @@ export function createVisualEditor(container, onChange, t, showPreview) {
           excerpt.textContent = block.raw.split('\n', 4).join('\n');
           element.append(excerpt);
         }
-      } else {
-        element.append(viewSerializer.serializeFragment(block.doc.content));
-      }
-      element.addEventListener('click', (event) => openBlock(element, event));
-      element.addEventListener('keydown', (event) => {
-        if (event.target !== element || !['Enter', ' '].includes(event.key)) return;
-        event.preventDefault();
-        openBlock(element);
-      });
-      fragment.append(element);
+    } else {
+      element.append(viewSerializer.serializeFragment(block.doc.content));
     }
+  }
+
+  function createBlock(block) {
+    const element = document.createElement('section');
+    element.className = 'visual-block';
+    element.block = block;
+    paintBlock(element);
+    element.addEventListener('click', (event) => openBlock(element, event));
+    element.addEventListener('keydown', (event) => {
+      if (event.target !== element || !['Enter', ' '].includes(event.key)) return;
+      event.preventDefault();
+      openBlock(element);
+    });
+    return element;
+  }
+
+  function appendBlock() {
+    return { start: source.length, end: source.length, raw: '', append: true, doc: nodes.doc.createAndFill() };
+  }
+
+  function drawBlocks() {
+    view?.destroy();
+    view = selected = rawSelection = null;
+    sourceNotice.hidden = true;
+    blocks.replaceChildren();
+    const models = sourceBlocks(source);
+    if (!models) return false;
+    const fragment = document.createDocumentFragment();
+    for (const block of models) fragment.append(createBlock(block));
+    fragment.append(createBlock(appendBlock()));
     blocks.append(fragment);
+    return true;
   }
 
   updateLabels();
   return {
     get composing() { return composing; },
-    setSource(next) {
-      if (next === source && blocks.childElementCount) return;
+    setSource(next, force = false) {
+      if (next === source && blocks.childElementCount && !force) return true;
       if (modal.open) modal.close();
       source = next;
-      composing = false;
-      drawBlocks();
+      composing = blocked = false;
+      return drawBlocks();
     },
     updateLabels,
   };

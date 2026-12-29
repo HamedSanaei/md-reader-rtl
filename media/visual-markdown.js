@@ -2,9 +2,15 @@ import MarkdownIt from 'markdown-it';
 import { Schema } from 'prosemirror-model';
 import { tableNodes } from 'prosemirror-tables';
 import policy from '../src/policy';
+import editing from '../src/editing';
 
 const { classifyLink, isRasterPath } = policy;
-const parser = new MarkdownIt({ html: true });
+const { MAX_VISUAL_LENGTH } = editing;
+const MAX_VISUAL_BLOCKS = 512;
+const MAX_VISUAL_LINES = 8192;
+const MAX_BLOCK_LENGTH = 32 * 1024;
+const MAX_BLOCK_TOKENS = 4096;
+const parser = new MarkdownIt({ html: true, linkify: true });
 parser.validateLink = (url) => Boolean(classifyLink(url));
 const safeUrl = (url) => typeof url === 'string' && url.length <= 4096 &&
   !/[\s<>"\\]/u.test(url) && Boolean(classifyLink(url));
@@ -76,10 +82,6 @@ export const schema = new Schema({
     },
   },
   marks: {
-    strong: { toDOM: () => ['strong', 0], parseDOM: [{ tag: 'strong' }, { tag: 'b' }] },
-    em: { toDOM: () => ['em', 0], parseDOM: [{ tag: 'em' }, { tag: 'i' }] },
-    strike: { toDOM: () => ['s', 0], parseDOM: [{ tag: 's' }, { tag: 'strike' }] },
-    code: { code: true, toDOM: () => ['code', 0], parseDOM: [{ tag: 'code' }] },
     link: {
       attrs: { url: {}, title: { default: '' } },
       inclusive: false, toDOM: ({ attrs }) => ['span', {
@@ -89,6 +91,10 @@ export const schema = new Schema({
         url: dataset.url, title: dataset.title || '',
       } : false }],
     },
+    strong: { toDOM: () => ['strong', 0], parseDOM: [{ tag: 'strong' }, { tag: 'b' }] },
+    em: { toDOM: () => ['em', 0], parseDOM: [{ tag: 'em' }, { tag: 'i' }] },
+    strike: { toDOM: () => ['s', 0], parseDOM: [{ tag: 's' }, { tag: 'strike' }] },
+    code: { code: true, toDOM: () => ['code', 0], parseDOM: [{ tag: 'code' }] },
   },
 });
 
@@ -120,8 +126,9 @@ function parseInline(tokens) {
         break;
       case 'image': {
         const url = token.attrGet('src');
-        if (!safeImage(url)) throw new Error('Unsupported image');
-        content.push(schema.nodes.image.create({ url, alt: token.content, title: token.attrGet('title') || '' }, null, marks));
+        if (!safeImage(url) || token.children.some((child) => child.type !== 'text')) throw new Error('Unsupported image');
+        const alt = token.children.map((child) => child.content).join('');
+        content.push(schema.nodes.image.create({ url, alt, title: token.attrGet('title') || '' }, null, marks));
         break;
       }
       default: throw new Error('Unsupported inline Markdown');
@@ -192,35 +199,43 @@ function parseBlocks(tokens) {
   return stack[0].children;
 }
 
-const sourceOnly = /(^|\n) {0,3}(?:\[![A-Z]+\]|> ?\[![A-Z]+\]|\[\^[^\]]+\]:|\$\$)|(?<!\\)\$|\[\^|\\[([]|\]\s*\[[^\]]*\]/;
+const sourceOnly = /(^|\n) {0,3}(?:\[![A-Z]+\]|> ?\[![A-Z]+\]|\[\^[^\]]+\]:|\$\$)|(?<!\\)\$|\[\^|\\\([^\n]*?\\\)|\\\[[\s\S]*?\\\]|\]\s*\[[^\]]*\]/;
 
-function toDocument(raw) {
-  if (raw.length > 100_000 || sourceOnly.test(raw)) return null;
+function toDocument(raw, tokens) {
+  if (!raw.trim()) return schema.nodes.doc.createAndFill();
+  if (raw.length > MAX_BLOCK_LENGTH || sourceOnly.test(raw)) return null;
   try {
-    const blocks = parseBlocks(parser.parse(raw, {}));
+    const input = tokens ?? parser.parse(raw, {});
+    if (input.length > MAX_BLOCK_TOKENS) return null;
+    const blocks = parseBlocks(input);
     return schema.nodes.doc.createChecked(null, blocks);
   } catch {
     return null;
   }
 }
 
-export function sourceBlocks(source) {
+function blockRanges(source, documentStart = true) {
+  if (source.length > MAX_VISUAL_LENGTH) return null;
   const blocks = [];
   const emit = (start, end, editable = true) => {
     while (end > start && source[end - 1] === '\n') end--;
     const raw = source.slice(start, end);
-    if (raw.trim()) blocks.push({ start, end, raw, doc: editable ? toDocument(raw) : null });
+    if (raw.trim()) blocks.push({ start, end, raw, editable });
   };
-  const frontmatter = /^---\n[\s\S]*?\n---[ \t]*(?:\n|$)/.exec(source)?.[0] || '';
+  const frontmatter = documentStart ? /^---\n[\s\S]*?\n---[ \t]*(?:\n|$)/.exec(source)?.[0] || '' : '';
   emit(0, frontmatter.length, false);
   const rest = source.slice(frontmatter.length);
   const offsets = [frontmatter.length];
-  for (const newline of rest.matchAll(/\n/g)) offsets.push(frontmatter.length + newline.index + 1);
+  for (const newline of rest.matchAll(/\n/g)) {
+    if (offsets.length >= MAX_VISUAL_LINES) return null;
+    offsets.push(frontmatter.length + newline.index + 1);
+  }
   offsets.push(source.length);
   const env = {};
   const tokens = parser.parse(rest, env);
   let end = frontmatter.length;
   for (const token of tokens) {
+    if (blocks.length > MAX_VISUAL_BLOCKS) return null;
     if (token.level !== 0 || !token.map || token.nesting < 0) continue;
     const [first, last] = token.map.map((line) => offsets[line]);
     if (first < end) continue;
@@ -232,7 +247,30 @@ export function sourceBlocks(source) {
     end = last;
   }
   emit(end, source.length, false);
+  if (blocks.length > MAX_VISUAL_BLOCKS) return null;
   return blocks;
+}
+
+export function sourceBlocks(source) {
+  return blockRanges(source)?.map(({ editable, ...range }) => ({ ...range, doc: editable ? toDocument(range.raw) : null })) ?? null;
+}
+
+export function preservesBlockNeighbors(before, oldBlock, replacement, after, documentStart) {
+  if (!before && !after) return true;
+  const unchanged = (part) => {
+    const ranges = blockRanges(before + part + after, documentStart);
+    if (!ranges) return null;
+    const end = before.length + part.length;
+    const neighbors = [];
+    for (const range of ranges) {
+      if (range.end <= before.length) neighbors.push([range.start, range.end]);
+      else if (range.start >= end) neighbors.push([range.start - part.length, range.end - part.length]);
+      else if (range.start < before.length || range.end > end) return null;
+    }
+    return JSON.stringify(neighbors);
+  };
+  const oldNeighbors = unchanged(oldBlock);
+  return oldNeighbors !== null && oldNeighbors === unchanged(replacement);
 }
 
 function repeatFence(text, minimum, symbol) {
@@ -242,10 +280,10 @@ function repeatFence(text, minimum, symbol) {
 }
 
 const escapeText = (text) => text.replace(/([\\`*_{}\[\]()#+.!$<>|~=&:\-])/g, '\\$1');
-const destination = (url) => '<' + url + '>';
-const title = (value) => value ? ' "' + value.replace(/[\\"]/g, '\\$&').replace(/[\r\n]/g, ' ') + '"' : '';
-
-const MARK_TOKENS = { strong: '**', em: '_', strike: '~~' };
+const escapeEntity = (value) => value.replaceAll('&', '&amp;');
+const destination = (url) => '<' + escapeEntity(url) + '>';
+const title = (value) => value ? ' "' + escapeEntity(value).replace(/[\\"]/g, '\\$&') + '"' : '';
+const tablePipes = (value) => value.replaceAll('|', '\\|');
 
 function serializeText(child) {
   switch (child.type.name) {
@@ -259,7 +297,7 @@ function serializeText(child) {
   }
 }
 
-function markedText(children, depth) {
+function markedText(children, depth, delimiters) {
   let output = '';
   for (let first = 0; first < children.length;) {
     const child = children[first];
@@ -276,8 +314,8 @@ function markedText(children, depth) {
         const pad = /^\s|`$|^`|\s$/.test(text) && /\S/.test(text) ? ' ' : '';
         output += fence + pad + text + pad + fence;
       } else {
-        const text = markedText(run, depth + 1);
-        const delimiter = MARK_TOKENS[mark.type.name];
+        const text = markedText(run, depth + 1, delimiters);
+        const delimiter = delimiters[mark.type.name];
         const [, before, inner, after] = /^(\s*)([\s\S]*?)(\s*)$/.exec(text);
         if (delimiter && inner) output += before + delimiter + inner + delimiter + after;
         else if (mark.type.name === 'link' && safeLink(mark.attrs.url)) {
@@ -290,28 +328,47 @@ function markedText(children, depth) {
   return output;
 }
 
-function serializeInline(node) {
+function serializeInline(node, delimiters) {
   const children = [];
   node.forEach((child) => children.push(child));
-  return markedText(children, 0);
+  // Markdown trims literal outer whitespace. Entities preserve text typed at either edge.
+  return markedText(children, 0, delimiters).replace(/^[ \t]+|[ \t]+$/g, (edge) =>
+    edge.replace(/ /g, '&#32;').replace(/\t/g, '&#9;'));
 }
 
-function rowsOf(node) {
+export function originalCells(raw, doc) {
+  if (doc?.childCount !== 1 || doc.firstChild.type.name !== 'table') return null;
   const rows = [];
-  node.forEach((row) => {
+  for (const token of parser.parse(raw, {})) {
+    if (token.type === 'tr_open') rows.push([]);
+    if (token.type === 'inline') rows.at(-1).push(token.content);
+  }
+  return { table: doc.firstChild, rows };
+}
+
+function rowsOf(node, delimiters, original) {
+  const rows = [];
+  node.forEach((row, _offset, rowIndex) => {
     const values = [];
-    row.forEach((cell) => values.push(serializeInline(cell.firstChild).replace(/\n/g, ' ')));
+    row.forEach((cell, _position, column) => {
+      if (cell.childCount !== 1) throw new Error('Cannot represent a multi-paragraph table cell');
+      const saved = original?.table.maybeChild(rowIndex)?.maybeChild(column);
+      const text = saved?.eq(cell) ? original.rows[rowIndex][column] : serializeInline(cell.firstChild, delimiters);
+      if (/[\r\n]/.test(text)) throw new Error('Cannot represent a multiline table cell');
+      // The table tokenizer consumes one backslash before each pipe, before inline parsing.
+      values.push(tablePipes(text));
+    });
     rows.push(values);
   });
   return rows;
 }
 
-function serializeBlock(node) {
+function serializeBlock(node, delimiters, original) {
   switch (node.type.name) {
-    case 'paragraph': return serializeInline(node);
-    case 'heading': return '#'.repeat(node.attrs.level) + ' ' + serializeInline(node);
-    case 'horizontal_rule': return '---';
-    case 'blockquote': return serializeMarkdown(node).split('\n').map((line) => '> ' + line).join('\n');
+    case 'paragraph': return serializeInline(node, delimiters);
+    case 'heading': return '#'.repeat(node.attrs.level) + ' ' + serializeInline(node, delimiters);
+    case 'horizontal_rule': return '***';
+    case 'blockquote': return serializeBlocks(node, delimiters).split('\n').map((line) => '> ' + line).join('\n');
     case 'code_block': {
       const fence = repeatFence(node.textContent, 3, '`');
       return fence + node.attrs.language + '\n' + node.textContent + '\n' + fence;
@@ -323,7 +380,7 @@ function serializeBlock(node) {
         const check = item.attrs.checked === null ? '' : item.attrs.checked ? '[x] ' : '[ ] ';
         const parts = [];
         item.forEach((part, _position, childIndex) => {
-          const text = serializeBlock(part);
+          const text = serializeBlock(part, delimiters);
           if (childIndex > 0 && !['bullet_list', 'ordered_list'].includes(part.type.name)) parts.push('');
           parts.push(text);
         });
@@ -333,7 +390,7 @@ function serializeBlock(node) {
       return items.join('\n');
     }
     case 'table': {
-      const rows = rowsOf(node);
+      const rows = rowsOf(node, delimiters, original);
       const delimiter = [];
       node.firstChild.forEach((cell) => delimiter.push(({ left: ':---', center: ':---:', right: '---:' })[cell.attrs.align] || '---'));
       rows.splice(1, 0, delimiter);
@@ -343,8 +400,26 @@ function serializeBlock(node) {
   }
 }
 
-export function serializeMarkdown(doc) {
+function serializeBlocks(doc, delimiters, original) {
   const blocks = [];
-  doc.forEach((node) => blocks.push(serializeBlock(node)));
+  doc.forEach((node) => blocks.push(serializeBlock(node, delimiters, doc.childCount === 1 ? original : null)));
   return blocks.join('\n\n');
+}
+
+function withoutEdgePlaceholders(doc) {
+  const nodes = [...doc.content.content];
+  const empty = (node) => node?.type === schema.nodes.paragraph && !node.childCount;
+  while (empty(nodes[0])) nodes.shift();
+  while (empty(nodes.at(-1))) nodes.pop();
+  return nodes.length ? schema.nodes.doc.createChecked(null, nodes) : schema.nodes.doc.createAndFill();
+}
+
+export function serializeMarkdown(doc, original) {
+  if (doc.content.size > MAX_BLOCK_LENGTH) throw new Error('Cannot represent an oversized Visual block');
+  const intended = withoutEdgePlaceholders(doc);
+  for (const em of ['*', '_']) {
+    const markdown = serializeBlocks(intended, { strong: '**', em, strike: '~~' }, original);
+    if (toDocument(markdown)?.eq(intended)) return markdown;
+  }
+  throw new Error('Cannot represent this Visual change as Markdown');
 }

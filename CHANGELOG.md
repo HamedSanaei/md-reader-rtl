@@ -10,6 +10,7 @@
 - Refresh the visible linked tree after source edits, skip unavailable entries in reading history, and cancel PDF or print preparation when Mermaid output becomes stale.
 - Added Windows Source editing with live preview, Save As, and protection for unsaved changes. VS Code Source uses its native editor beside the reader (#30).
 - Added a lazy Visual Markdown editor for formatted text, lists, code and tables. Special syntax remains editable in Markdown source with the reader preview (#31).
+- Added Visual round-trip checks, bounded Source fallback, and VS Code draft recovery for changes received before tab closure. Windows Save As creates a new file, and document refreshes retain drafts if the original file is replaced or redirected. Print and PDF require the preview of the latest accepted edit.
 - Added a permanent Windows x64 installer link and matching checksum for stable GitHub releases (#25).
 
 ## 0.2.4

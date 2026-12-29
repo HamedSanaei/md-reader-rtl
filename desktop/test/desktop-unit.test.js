@@ -55,6 +55,53 @@ test('document sessions keep untouched UTF-8, mixed line endings and BOM across 
   if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o640);
 });
 
+test('Save As cannot overwrite a file created before or during the atomic create', (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-create-only-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const original = path.join(root, 'original.md');
+  const destination = path.join(root, 'copy.md');
+  fs.writeFileSync(original, 'original');
+  const session = new EditSession(original);
+  session.edit(0, { start: 0, end: 8, text: 'draft' });
+  fs.writeFileSync(destination, 'created before Save As checks');
+  assert.throws(() => session.saveAs(destination, () => false), { code: 'EEXIST' });
+  assert.equal(fs.readFileSync(destination, 'utf8'), 'created before Save As checks');
+  fs.unlinkSync(destination);
+  assert.throws(() => session.saveAs(destination, () => {
+    fs.writeFileSync(destination, 'created before linking');
+    return false;
+  }), { code: 'EEXIST' });
+  assert.equal(fs.readFileSync(destination, 'utf8'), 'created before linking');
+  assert.equal(session.dirty, true);
+  assert.equal(session.text, 'draft');
+});
+
+test('a clean edit session flags replacement at the same canonical path', (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-replaced-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'approved.md');
+  fs.writeFileSync(file, 'approved');
+  const session = new EditSession(file);
+  fs.renameSync(file, path.join(root, 'old.md'));
+  fs.writeFileSync(file, 'different identity');
+  assert.equal(session.refresh(), false);
+  assert.equal(session.conflict, true);
+  assert.equal(session.text, 'approved');
+});
+
+test('undoing a normalized change restores the removed original line ending and BOM', (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-undo-eol-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'mixed.md');
+  const original = '\uFEFFfirst\r\nsecond\nthird\rآخر🙂';
+  fs.writeFileSync(file, original);
+  const session = new EditSession(file);
+  assert.equal(session.edit(0, { start: 6, end: 13, text: '' }), true);
+  assert.equal(session.edit(1, { start: 6, end: 6, text: 'second\n' }), true);
+  assert.equal(session.dirty, false);
+  assert.equal(session.bytes.toString('utf8'), original);
+});
+
 test('external edits, missing targets and unsupported encodings preserve the draft and disk', (t) => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-conflict-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

@@ -204,5 +204,16 @@
   "editorApply": "Apply",
   "editorInvalidField": "Enter a supported value.",
   "editorOpaque": "Edit the source of this block",
-  "editorNewBlock": "Add a block"
+  "editorNewBlock": "Add a block",
+  "editorVisualBudget": "This document exceeds the Visual editing limit. Use Source to edit the complete document.",
+  "editorUnrepresentable": "This edit cannot be represented safely as Markdown. Undo it, copy it, or continue in Source.",
+  "editorCopyAndSource": "Copy attempted edit and open Source",
+  "editorRecovered": "A Visual draft is available from a previous editor tab.",
+  "editorOpenRecovered": "Open draft in a new tab",
+  "editorCopyRecovered": "Copy recovered draft",
+  "editorDiscardRecovered": "Discard recovered draft",
+  "editorRecoveryFull": "Draft recovery is full. Resolve existing drafts or close unused Visual tabs before opening another.",
+  "editorSaveStale": "The document changed before saving. Review the latest text and try again.",
+  "editorSaveExists": "That file already exists. Choose a new filename to save the draft.",
+  "editorDeliveryFailed": "The editor could not confirm delivery. Keep this tab open and copy the draft before closing."
 }

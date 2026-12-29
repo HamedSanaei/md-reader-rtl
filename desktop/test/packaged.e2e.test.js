@@ -33,9 +33,10 @@ test('packaged editor previews drafts, guards navigation, and protects an extern
   const file = path.join(tmp, 'start.md');
   const other = path.join(tmp, 'other.md');
   const copy = path.join(tmp, 'copy.md');
+  const collision = path.join(tmp, 'already-created.md');
   const original = '\uFEFF# Original\r\n\r\n[Next](other.md)\r\n';
   fs.writeFileSync(file, original);
-  fs.writeFileSync(other, '# Other');
+  fs.writeFileSync(other, '# Other\n\n[Copy](copy.md)\n');
   let app;
   try {
     const launched = await launchPackaged([file], path.join(tmp, 'profile'));
@@ -49,8 +50,9 @@ test('packaged editor previews drafts, guards navigation, and protects an extern
         globalThis.editorPromptCount++;
         return { response: globalThis.editorPromptAnswer };
       };
-      dialog.showSaveDialog = async () => ({ canceled: false, filePath: destination });
-    }, copy);
+      globalThis.editorSaveDestination = destination;
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: globalThis.editorSaveDestination });
+    }, collision);
     await page.locator('#edit').click();
     const editor = page.locator('#markdown-source');
     await editor.waitFor();
@@ -75,13 +77,69 @@ test('packaged editor previews drafts, guards navigation, and protects an extern
     await page.locator('#content h1', { hasText: 'Unsaved' }).waitFor();
     fs.writeFileSync(file, '# External\n');
     await page.getByText('The file changed on disk. Save a copy to keep your draft.', { exact: true }).waitFor();
+    fs.writeFileSync(collision, 'another process created this file');
+    await page.getByRole('button', { name: 'Save As', exact: true }).click();
+    await page.getByText('That file already exists. Choose a new filename to save the draft.', { exact: true }).waitFor();
+    assert.match(await editor.inputValue(), /Unsaved/);
+    assert.equal(fs.readFileSync(collision, 'utf8'), 'another process created this file');
+    await app.evaluate((_electron, destination) => { globalThis.editorSaveDestination = destination; }, copy);
     await page.getByRole('button', { name: 'Save As', exact: true }).click();
     await page.locator('#content h1', { hasText: 'Unsaved' }).waitFor();
     await page.waitForFunction(() => document.querySelector('#editor-pane').hidden);
     assert.equal(fs.readFileSync(file, 'utf8'), '# External\n');
     assert.equal(fs.readFileSync(copy, 'utf8'), original.replace('Original', 'Unsaved'));
+
+    for (const [answer, title] of [[0, 'Saved before navigation'], [1, 'Discarded before navigation']]) {
+      await app.evaluate((_electron, response) => { globalThis.editorPromptAnswer = response; }, answer);
+      await page.locator('#edit').click();
+      await editor.fill(`# ${title}\n\n[Next](other.md)\n`);
+      await page.getByRole('button', { name: 'Live preview', exact: true }).click();
+      await page.locator('#content h1', { hasText: title }).waitFor();
+      await page.locator('#content a', { hasText: 'Next' }).click();
+      await page.locator('#content h1', { hasText: 'Other' }).waitFor();
+      assert.equal(fs.readFileSync(copy, 'utf8'), original.replace('Original', 'Saved before navigation'));
+      await page.locator('#content a', { hasText: 'Copy' }).click();
+      await page.locator('#content h1', { hasText: 'Saved before navigation' }).waitFor();
+    }
   } finally {
     await app?.evaluate(() => { globalThis.editorPromptAnswer = 1; }).catch(() => {});
+    await app?.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('same-document refresh keeps the draft when its approved directory is redirected', { timeout: 35_000 }, async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-refresh-e2e-'));
+  const original = path.join(tmp, 'original');
+  const moved = path.join(tmp, 'moved');
+  const other = path.join(tmp, 'other');
+  const file = path.join(original, 'doc.md');
+  fs.mkdirSync(original);
+  fs.mkdirSync(other);
+  fs.writeFileSync(file, '# Approved\n');
+  fs.writeFileSync(path.join(other, 'doc.md'), '# Redirected\n');
+  let app;
+  try {
+    const launched = await launchPackaged([file], path.join(tmp, 'profile'));
+    app = launched.app;
+    const { page } = launched;
+    await page.locator('#content h1', { hasText: 'Approved' }).waitFor();
+    await app.evaluate(({ dialog }) => {
+      dialog.showMessageBox = async () => ({ response: 1 });
+    });
+    await page.locator('#edit').click();
+    await page.locator('#markdown-source').fill('# Retained draft\n');
+    await page.getByRole('button', { name: 'Live preview', exact: true }).click();
+    await page.locator('#content h1', { hasText: 'Retained draft' }).waitFor();
+    fs.renameSync(original, moved);
+    fs.symlinkSync(other, original, process.platform === 'win32' ? 'junction' : 'dir');
+    await page.evaluate(() => window.MdReaderHost.postMessage({ type: 'ready' }));
+    await page.getByRole('button', { name: 'Right-to-left text direction' }).click();
+    await page.getByText('The file changed on disk. Save a copy to keep your draft.', { exact: true }).waitFor({ timeout: 3500 });
+    assert.match(await page.locator('#markdown-source').inputValue(), /Retained draft/);
+    assert.equal(await page.locator('#content h1').textContent(), 'Retained draft');
+    assert.equal(fs.readFileSync(path.join(other, 'doc.md'), 'utf8'), '# Redirected\n');
+  } finally {
     await app?.close();
     fs.rmSync(tmp, { recursive: true, force: true });
   }

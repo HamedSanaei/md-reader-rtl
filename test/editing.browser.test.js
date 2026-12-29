@@ -40,13 +40,16 @@ test('lazy Source and Visual editing share revisioned text and preserve opaque M
   let hold = false;
   let heldEdit;
   let saved = '';
+  const posts = [];
+  let saveOutcome = 'saved';
   const push = (payload) => page.evaluate((data) => window.sendHost(data), payload);
   const state = (extra = {}) => ({ type: 'editorState', session, revision, source, dirty: Boolean(revision), ...extra });
-  const preview = () => ({
-    type: 'render', editorAvailable: true, revision, ...render(source), mode: 'auto', fontSize: 17,
+  const preview = (rendered = render(source)) => ({
+    type: 'render', editorAvailable: true, revision, ...rendered, mode: 'auto', fontSize: 17,
     appearance: 'light', ui: languagePayload('en'),
   });
   await page.exposeFunction('hostMessage', async (message) => {
+    posts.push(message.type);
     if (message.type === 'ready') await push(preview());
     if (message.type === 'editorMode') await push(state({ mode: message.value }));
     if (message.type === 'editorEdit') {
@@ -59,8 +62,11 @@ test('lazy Source and Visual editing share revisioned text and preserve opaque M
       await push(preview());
     }
     if (message.type === 'editorSave' && message.revision === revision) {
-      saved = source;
-      await push(state({ dirty: false }));
+      if (saveOutcome === 'saved') {
+        saved = source;
+        await push(state({ dirty: false }));
+      }
+      await push({ type: 'editorSaveResult', session, request: message.request, result: saveOutcome });
     }
   });
   await page.addInitScript(() => {
@@ -117,6 +123,7 @@ test('lazy Source and Visual editing share revisioned text and preserve opaque M
   await prose.waitFor();
   const visualEditor = { ms: Math.round(performance.now() - visualStarted), heapMiB: await heapMiB() };
   assert.equal(await page.getByRole('button', { name: 'Edit the source of this block' }).count() >= 4, true);
+  const originalMarkdown = source;
   await prose.press('Control+a');
   const editStarted = performance.now();
   await page.getByRole('button', { name: 'Bold', exact: true }).click();
@@ -127,6 +134,7 @@ test('lazy Source and Visual editing share revisioned text and preserve opaque M
   assert.ok(source.startsWith(untouched));
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await renderedBold.waitFor({ state: 'detached' });
+  assert.equal(source, originalMarkdown);
   await page.getByRole('button', { name: 'Redo', exact: true }).click();
   await renderedBold.waitFor();
 
@@ -140,7 +148,26 @@ test('lazy Source and Visual editing share revisioned text and preserve opaque M
   assert.equal(await page.evaluate(() => window.pastedXss), undefined);
   assert.ok(source.startsWith(untouched));
 
+  await t.test('a following table stays selectable after growing the active paragraph', async () => {
+    await prose.press('End');
+    await page.keyboard.insertText(' نمو🙂'.repeat(25));
+    await page.waitForFunction(() => document.querySelector('#content').textContent.includes('نمو🙂'));
+    await page.locator('#markdown-visual .visual-block td').first().click();
+    await prose.locator('table').waitFor({ timeout: 2500 });
+  });
   await page.locator('#markdown-visual .visual-block td').first().click();
+  await t.test('unsupported multiline cell paste leaves the canonical table and a recovery action', async () => {
+    const before = source;
+    await prose.evaluate((element) => {
+      const data = new DataTransfer();
+      data.setData('text/plain', 'one\ntwo');
+      element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    await page.getByRole('button', { name: 'Copy attempted edit and open Source' }).waitFor();
+    assert.equal(source, before);
+    await page.getByRole('button', { name: 'Load current text', exact: true }).click();
+    await page.locator('#markdown-visual .visual-block td').first().click();
+  });
   await page.getByRole('button', { name: 'Add column', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('#content tr')?.children.length === 3);
   await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -148,9 +175,34 @@ test('lazy Source and Visual editing share revisioned text and preserve opaque M
   assert.equal(saved, source);
 
   await page.locator('#edit').click();
+  await t.test('queued Ctrl+S waits for IME input and reports a failed or stale save', async () => {
+    const start = posts.length;
+    saveOutcome = 'failed';
+    await raw.dispatchEvent('compositionstart');
+    await raw.fill(source + '\n\nنوشتن\u200c🙂');
+    await raw.press('Control+s');
+    assert.ok(!posts.slice(start).includes('editorSave'));
+    await raw.dispatchEvent('compositionend');
+    await page.getByText('Could not save. The draft is still open.', { exact: true }).waitFor();
+    assert.match(await raw.inputValue(), /نوشتن\u200c🙂/);
+    saveOutcome = 'stale';
+    await raw.press('Control+s');
+    await page.getByText('The document changed before saving. Review the latest text and try again.', { exact: true }).waitFor();
+    assert.match(await raw.inputValue(), /نوشتن\u200c🙂/);
+    saveOutcome = 'saved';
+  });
   hold = true;
   await raw.fill(source + '\nUnsent draft');
   while (!heldEdit) await new Promise((resolve) => setTimeout(resolve, 20));
+  await t.test('held typing blocks Reader, Print and PDF until the edit is acknowledged', async () => {
+    const previous = posts.length;
+    await page.locator('#read-mode').click();
+    await page.locator('#print').click();
+    await page.locator('#save-pdf').click();
+    await page.waitForTimeout(80);
+    assert.equal(await raw.isVisible(), true);
+    assert.deepEqual(posts.slice(previous).filter((type) => ['editorMode', 'print', 'savePdf'].includes(type)), []);
+  });
   source += '\nAnother editor update';
   revision++;
   await push(state({ request: heldEdit.request, accepted: false }));
@@ -159,4 +211,83 @@ test('lazy Source and Visual editing share revisioned text and preserve opaque M
   await page.getByRole('button', { name: 'Load current text', exact: true }).click();
   assert.equal(await raw.inputValue(), source);
   assert.deepEqual(errors, []);
+
+  await t.test('Reader cannot hide Save As during a disk conflict', async () => {
+    await push(state({ conflict: true }));
+    await page.locator('#read-mode').click();
+    assert.equal(await raw.isVisible(), true);
+    assert.equal(await page.getByRole('button', { name: 'Save As', exact: true }).isEnabled(), true);
+    await push(state({ conflict: false }));
+  });
+
+  await t.test('shortening, deletion, middle changes and EOF insertion preserve neighboring bytes', async () => {
+    hold = false;
+    const first = 'First paragraph فارسی\u200c🙂';
+    const middle = 'Middle العربية';
+    const table = '| A | B |\n| --- | --- |\n| one | two |';
+    const opaque = '~~~mermaid\nflowchart TD\n  A --> B\n~~~';
+    source = [first, middle, table, opaque].join('\n\n');
+    revision++;
+    await push({ ...preview(), resetEditor: true });
+    await page.locator('#visual-mode').click();
+    await page.locator('#markdown-visual .visual-block p', { hasText: first }).click();
+    await prose.press('Control+a');
+    await page.keyboard.insertText('Short 🙂');
+    await page.waitForFunction(() => document.querySelector('#content').textContent.includes('Short 🙂'));
+    assert.equal(source, ['Short 🙂', middle, table, opaque].join('\n\n'));
+    await page.locator('#markdown-visual .visual-block p', { hasText: middle }).click();
+    await prose.getByText(middle).waitFor();
+    await page.locator('#markdown-visual .visual-block p', { hasText: 'Short 🙂' }).click();
+    await prose.press('Control+a');
+    await prose.press('Backspace');
+    await page.waitForFunction(() => !document.querySelector('#content').textContent.includes('Short 🙂'));
+    await page.locator('#markdown-visual .visual-block p', { hasText: middle }).click();
+    await prose.getByText(middle).waitFor();
+    await prose.press('End');
+    await page.keyboard.insertText(' revised');
+    await page.waitForFunction(() => document.querySelector('#content').textContent.includes('revised'));
+    await page.getByRole('button', { name: 'Edit the source of this block' }).click();
+    assert.equal(await page.locator('#markdown-visual textarea').inputValue(), opaque);
+    await page.locator('#markdown-visual .visual-block td').first().click();
+    await prose.locator('table').waitFor();
+    await page.getByRole('button', { name: 'Add a block' }).click();
+    await page.keyboard.insertText('Appended 🙂');
+    await page.waitForFunction(() => document.querySelector('#content').textContent.includes('Appended 🙂'));
+    assert.equal(source, '\n\n' + [middle + ' revised', table, opaque, 'Appended 🙂'].join('\n\n'));
+  });
+
+  await t.test('Visual budgets keep a long Raw document intact and bound many blocks', async () => {
+    const fixtures = [
+      { label: 'bilingual project fixture', text: await fs.readFile(path.join(root, 'test/fixtures/preview.md'), 'utf8'), editable: true },
+      { label: 'many small blocks', text: 'فارسی\u200c 🙂 and English.\n\n'.repeat(420), editable: true },
+      { label: 'large opaque block', text: 'Readable paragraph\n\n~~~text\n' + 'opaque text\n'.repeat(3000) + '~~~', editable: true },
+      { label: 'above block budget', text: 'فارسی\u200c 🙂 and English.\n\n'.repeat(530), editable: false },
+      { label: 'long Raw', text: '~~~text\n' + 'mixed متن\u200c🙂\n'.repeat(11_000) + '~~~', editable: false },
+    ];
+    for (const { label, text, editable } of fixtures) {
+      source = text.replace(/\r\n/g, '\n');
+      revision++;
+      // Isolate editor timing from the separate large-document Reader render benchmark.
+      await push({ ...preview({ html: '<h1>Editing performance fixture</h1>', dir: 'ltr', headings: [] }), resetEditor: true });
+      const started = performance.now();
+      await page.locator('#visual-mode').click();
+      if (!editable) {
+        await raw.waitFor();
+        assert.equal(await raw.inputValue(), source);
+        assert.equal(await page.locator('#markdown-visual').isVisible(), false);
+      } else {
+        const item = page.locator('#markdown-visual .visual-block p').first();
+        await item.waitFor();
+        const open = performance.now();
+        await item.click();
+        await prose.waitFor();
+        if (label === 'large opaque block') {
+          await page.getByRole('button', { name: 'Edit the source of this block' }).click();
+          assert.ok((await page.locator('#markdown-visual textarea').inputValue()).length > 32 * 1024);
+        } else await page.locator('#markdown-visual .visual-block p').last().click();
+        t.diagnostic(label + ' block selection/switch ms ' + Math.round(performance.now() - open));
+      }
+      t.diagnostic(JSON.stringify({ label, sourceBytes: Buffer.byteLength(source), ms: Math.round(performance.now() - started), heapMiB: await heapMiB() }));
+    }
+  });
 });

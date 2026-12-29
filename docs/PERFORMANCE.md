@@ -88,3 +88,14 @@ The cold Extension Host probe uses nine new Node 26.3.0 processes per build and 
 On a generated folder with 180 Markdown documents per branch, the median first expansion was 3.71 ms in folder mode and 27.09 ms in linked-document mode. Linked mode parses Markdown links and validates targets. The title and accessibility attributes of rendered elements account for the additional HTML. Dastkhat adds 151,544 source bytes (151,594 bytes inside the VSIX) plus its OFL. The VSIX also includes the new localization data and two product screenshots.
 
 Repeat the renderer test with `npm run benchmark -- dist/render.js` after building. Run `node scripts/benchmark-reader.js /path/to/baseline/dist/extension.js` to repeat the cold module and tree probes.
+
+## Visual editing review
+
+Five alternating Chromium runs per build compared the reviewed head `f5d7ad2` with the corrected editor on Windows x64 with an Intel Core i7-1185G7 and 32 GiB RAM. The timings use the same fixture and warm browser in each pair. Activation builds the block list after loading the editor module. Switch time starts after selecting the first paragraph and ends when the last paragraph opens.
+
+| Fixture | UTF-8 bytes | Reviewed activation | Corrected activation | Reviewed switch | Corrected switch |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Bilingual preview fixture | 1,244 | 19.3 ms | 19.9 ms | 8.1 ms | 2.7 ms |
+| 420 short bilingual paragraphs | 13,860 | 35.7 ms | 36.5 ms | 34.4 ms | 3.0 ms |
+
+The separate webview test measured 2.53 MiB of used JavaScript heap in Reader and 5.00 MiB after activating Visual on the small editing fixture. That run measured 395 ms to first Visual selection and 131 ms from formatting to preview, including the browser harness. The 420-paragraph fixture used 8.41 MiB. A 36,031-byte source-only block remained editable in Source. The 530-block fixture and a 220,011-byte document fell back to Source with their complete text. Reader requested no editing modules. The installed VSIX suite also exercises simultaneous views, hide/reveal and draft recovery. These are local samples. CI checks behavior without absolute timing gates.

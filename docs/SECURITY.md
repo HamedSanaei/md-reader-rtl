@@ -19,7 +19,9 @@ The file tree resolves local Markdown files within a canonical workspace or chos
 
 Settings messages accept only supported keys, numeric ranges, locale identifiers, and sanitized font stacks. Print and PDF use bundled, embeddable prose fonts.
 
-Editing messages carry an opaque session ID, a document revision and a bounded text range. VS Code applies edits through its native document API. The Windows host edits only the current approved local Markdown file. Save As obtains its destination through a native dialog. Windows writes through a sibling temporary file and rechecks file identity, metadata, and bytes before replacing an existing target. A separate process with local write access can still race the final filesystem operation.
+Editing messages carry an opaque session ID, a document revision and a bounded text range. VS Code applies accepted changes through its native document API. It keeps bounded recovery snapshots in extension-host memory for the associated document and session. Recovery opens a separate native buffer or copies the draft on request. Native tab closure can occur before a message reaches the host.
+
+The Windows host edits the approved canonical local file. Same-document refreshes keep its draft and report replacement, redirection or removal as a conflict. Save As uses a native dialog and atomic hard-link creation on filesystems that support it. Existing entries are rejected. Ordinary saves recheck the original identity, metadata and bytes before atomic replacement. Both paths verify the written bytes and file identity. A process with filesystem write access can race the last path check and replacement, or replace the verified entry afterward. Save As fails and leaves the draft open if atomic creation is unavailable.
 
 Visual mode stores Markdown and parses clipboard input as plain text. Local image references go through the same checks as Reader. Special blocks remain as escaped source and use the existing Reader when previewed. Visual mode uses the existing CSP and requests no external resources.
 
