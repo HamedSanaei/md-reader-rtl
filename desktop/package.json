@@ -1,7 +1,7 @@
 {
   "name": "md-reader-rtl-desktop",
   "productName": "Md Reader RTL",
-  "version": "0.2.4",
+  "version": "0.3.0",
   "description": "Standalone Windows Markdown reader for Persian, Arabic, and mixed RTL/LTR technical documents.",
   "license": "MIT",
   "author": "HamedSanaei",
