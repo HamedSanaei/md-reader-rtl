@@ -81,6 +81,7 @@ test('packaged editor previews drafts, guards navigation, and protects an extern
     assert.equal(fs.readFileSync(file, 'utf8'), '# External\n');
     assert.equal(fs.readFileSync(copy, 'utf8'), original.replace('Original', 'Unsaved'));
   } finally {
+    await app?.evaluate(() => { globalThis.editorPromptAnswer = 1; }).catch(() => {});
     await app?.close();
     fs.rmSync(tmp, { recursive: true, force: true });
   }

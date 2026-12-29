@@ -106,7 +106,7 @@ class Provider {
     if (!group || !root || document.uri.scheme !== 'file') return null;
     let session = this.fileSessions.get(group);
     if (!create && !session) return null;
-    const { FileNavigation, canonicalRoot, readLinkSource, MAX_LINK_SOURCE } = require('./file-navigation');
+    const { FileNavigation, canonicalRoot, readLinkSource, boundedLinkSource } = require('./file-navigation');
     const folder = canonicalRoot(root.fsPath);
     if (!folder) return null;
     let file;
@@ -124,13 +124,7 @@ class Provider {
       let sequence = 0;
       session = new FileNavigation(folder, (target) => {
         const open = openDocument(target);
-        if (!open) return readLinkSource(target);
-        const text = open.getText();
-        const bytes = Buffer.from(text.slice(0, MAX_LINK_SOURCE), 'utf8');
-        return {
-          text: bytes.subarray(0, MAX_LINK_SOURCE).toString('utf8'),
-          truncated: text.length > MAX_LINK_SOURCE || bytes.length > MAX_LINK_SOURCE,
-        };
+        return open ? boundedLinkSource(open.getText()) : readLinkSource(target);
       }, (text) => loadRenderer().markdownLinks(text),
       vscode.workspace.getWorkspaceFolder(document.uri) ? () => folder : path.dirname,
       (target) => {

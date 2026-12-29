@@ -279,9 +279,9 @@ async function run() {
     await until(() => sourceBesideReader(file), 'source tab beside the reader');
     await sleep(350);
     assert.ok(sourceBesideReader(file), 'Edit Source keeps a text tab open beside the viewer');
-    const restore = new vscode.WorkspaceEdit();
-    restore.replace(file, visualDocument.lineAt(0).range, oldHeading);
-    assert.ok(await vscode.workspace.applyEdit(restore));
+    const restoreHeading = new vscode.WorkspaceEdit();
+    restoreHeading.replace(file, visualDocument.lineAt(0).range, oldHeading);
+    assert.ok(await vscode.workspace.applyEdit(restoreHeading));
     assert.ok(await visualDocument.save());
     await closeTabs();
     // Let VS Code's close/reopen event window settle before performing a separate open.
@@ -420,7 +420,7 @@ async function run() {
     await removedDocument.save();
     await closeTabs();
 
-    console.log('Integration passed: activation, Mermaid, KaTeX, assets, outline, search, anchor navigation, live changes, Edit Source, settings and diff views.');
+    console.log('Integration passed: activation, Mermaid, KaTeX, assets, outline, search, anchor navigation, visual edits, Edit Source, settings and diff views.');
   } finally {
     await browser.close();
   }

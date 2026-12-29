@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { performance } = require('node:perf_hooks');
 const { test } = require('node:test');
 const { chromium } = require('playwright');
 const { shell } = require('../src/shell');
@@ -14,6 +15,12 @@ test('lazy Source and Visual editing share revisioned text and preserve opaque M
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE || undefined, args: ['--no-sandbox'] });
   t.after(() => browser.close());
   const page = await browser.newPage();
+  const client = await page.context().newCDPSession(page);
+  await client.send('Performance.enable');
+  const heapMiB = async () => {
+    const { metrics } = await client.send('Performance.getMetrics');
+    return Number((metrics.find(({ name }) => name === 'JSHeapUsedSize').value / (1024 * 1024)).toFixed(2));
+  };
   const errors = [];
   const editorAssets = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -82,12 +89,16 @@ test('lazy Source and Visual editing share revisioned text and preserve opaque M
     const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };
     return route.fulfill({ contentType: types[path.extname(url.pathname)], body: await fs.readFile(path.join(root, url.pathname.slice(1))) });
   });
+  const readerStarted = performance.now();
   await page.goto(origin);
   await page.locator('#content table').waitFor();
+  const reader = { ms: Math.round(performance.now() - readerStarted), heapMiB: await heapMiB() };
   assert.deepEqual(editorAssets, []);
+  const rawStarted = performance.now();
   await page.locator('#edit').click();
   const raw = page.locator('#markdown-source');
   await raw.waitFor();
+  const sourceEditor = { ms: Math.round(performance.now() - rawStarted), heapMiB: await heapMiB() };
   assert.equal(await raw.inputValue(), source);
   assert.ok(editorAssets.includes('/dist/editor.js'));
   assert.equal(editorAssets.some((asset) => asset.includes('visual-editor')), false);
@@ -99,16 +110,20 @@ test('lazy Source and Visual editing share revisioned text and preserve opaque M
   await page.getByRole('button', { name: 'Live preview', exact: true }).click();
   await page.locator('#content').getByText('ویرایش متن کلید‌واژه.').waitFor();
 
+  const visualStarted = performance.now();
   await page.locator('#visual-mode').click();
   await page.locator('#markdown-visual .visual-block p', { hasText: 'ویرایش متن' }).click();
   const prose = page.locator('.ProseMirror');
   await prose.waitFor();
+  const visualEditor = { ms: Math.round(performance.now() - visualStarted), heapMiB: await heapMiB() };
   assert.equal(await page.getByRole('button', { name: 'Edit the source of this block' }).count() >= 4, true);
   await prose.press('Control+a');
+  const editStarted = performance.now();
   await page.getByRole('button', { name: 'Bold', exact: true }).click();
   await prose.locator('strong').waitFor();
   const renderedBold = page.locator('#content strong', { hasText: 'ویرایش' });
   await renderedBold.waitFor();
+  t.diagnostic(JSON.stringify({ reader, sourceEditor, visualEditor, editToPreviewMs: Math.round(performance.now() - editStarted) }));
   assert.ok(source.startsWith(untouched));
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await renderedBold.waitFor({ state: 'detached' });

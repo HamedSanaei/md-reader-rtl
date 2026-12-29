@@ -307,10 +307,16 @@ function renderFile(state, filePath, options = {}) {
   });
 
   if (!state.files || options.newRoot) {
-    const { FileNavigation, canonicalRoot, readLinkSource } = require('../src/file-navigation');
+    const { FileNavigation, canonicalRoot, readLinkSource, boundedLinkSource } = require('../src/file-navigation');
     const root = canonicalRoot(directory);
     state.files?.dispose();
-    state.files = new FileNavigation(root, readLinkSource, (source) => loadRenderer().markdownLinks(source), path.dirname);
+    state.files = new FileNavigation(root, (file) => {
+      const draft = editSessions.get(file);
+      return draft ? boundedLinkSource(draft.raw) : readLinkSource(file);
+    }, (source) => loadRenderer().markdownLinks(source), path.dirname, (file) => {
+      const draft = editSessions.get(file);
+      return draft ? draft.id + ':' + draft.revision : undefined;
+    });
   }
   if (options.historyIndex !== undefined) state.files.position(options.historyIndex);
   else if (!options.preserveAnchor) state.files.record(canonical, options.anchor);
@@ -505,7 +511,9 @@ async function openDocument(state, candidate, options) {
 function sendSettingsUpdate(state) {
   const settings = settingsFor(state.filePath);
   if (state.filePath && state.lastSettings?.ui.locale !== settings.ui.locale) {
-    renderFile(state, state.filePath, { preserveAnchor: true, text: state.lastSource });
+    renderFile(state, state.filePath, {
+      preserveAnchor: true, text: editSessions.get(state.filePath)?.raw ?? state.lastSource,
+    });
     return;
   }
   state.lastSettings = settings;

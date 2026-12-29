@@ -51,6 +51,14 @@ async function readLinkSource(file) {
   }
 }
 
+function boundedLinkSource(text) {
+  const bytes = Buffer.from(text.slice(0, MAX_LINK_SOURCE), 'utf8');
+  return {
+    text: bytes.subarray(0, MAX_LINK_SOURCE).toString('utf8'),
+    truncated: text.length > MAX_LINK_SOURCE || bytes.length > MAX_LINK_SOURCE,
+  };
+}
+
 class FileNavigation {
   constructor(root, read, parse, documentRoot = () => root, sourceVersion) {
     this.sessionId = randomUUID();
@@ -382,4 +390,4 @@ class FileNavigation {
   }
 }
 
-module.exports = { FileNavigation, canonicalRoot, readLinkSource, MAX_LINK_SOURCE };
+module.exports = { FileNavigation, canonicalRoot, readLinkSource, boundedLinkSource, MAX_LINK_SOURCE };

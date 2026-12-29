@@ -295,7 +295,7 @@ export function createVisualEditor(container, onChange, t, showPreview) {
         }
         return true;
       },
-      handleDrop(_editor, event) { event.preventDefault(); return true; },
+      handleDrop(_editor, event) { event.preventDefault(); event.stopPropagation(); return true; },
       dispatchTransaction(transaction) {
         view.updateState(view.state.apply(transaction));
         if (transaction.docChanged) updateBlock(serializeMarkdown(view.state.doc));
