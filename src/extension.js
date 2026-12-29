@@ -125,7 +125,11 @@ class Provider {
         const open = openDocument(target);
         if (!open) return readLinkSource(target);
         const text = open.getText();
-        return { text: text.slice(0, MAX_LINK_SOURCE), truncated: text.length > MAX_LINK_SOURCE };
+        const bytes = Buffer.from(text.slice(0, MAX_LINK_SOURCE), 'utf8');
+        return {
+          text: bytes.subarray(0, MAX_LINK_SOURCE).toString('utf8'),
+          truncated: text.length > MAX_LINK_SOURCE || bytes.length > MAX_LINK_SOURCE,
+        };
       }, (text) => loadRenderer().markdownLinks(text),
       vscode.workspace.getWorkspaceFolder(document.uri) ? () => folder : path.dirname,
       (target) => {

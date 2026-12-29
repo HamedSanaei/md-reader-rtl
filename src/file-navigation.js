@@ -247,6 +247,7 @@ class FileNavigation {
   dispose() {
     this.closed = true;
     for (const key of this.trees.keys()) this.discard(key);
+    for (const node of this.cursors) this.closeCursor(node);
   }
 
   async expand(tree, node, more = false) {
@@ -306,7 +307,7 @@ class FileNavigation {
     const parts = path.relative(this.folder, this.current.file).split(path.sep).slice(0, count);
     let branch = tree.root;
     for (const [index, part] of parts.entries()) {
-      if (ignored.has(part.toLowerCase())) break;
+      if (this.closed || tree.root.removed || ignored.has(part.toLowerCase())) break;
       const file = path.join(branch.file, part);
       const folder = index !== parts.length - 1 || file !== this.current.file;
       if (!safePath(this.folder, file, folder)) break;
