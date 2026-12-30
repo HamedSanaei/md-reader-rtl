@@ -39,6 +39,14 @@ assert.match(read(license), /Copyright \(c\) 2026 High Tech Business Solutions L
 assert.match(read('extension/media/fonts/OFL.txt'), /SIL OPEN FONT LICENSE/);
 assert.match(read('extension/dist/THIRD_PARTY_NOTICES.txt'), /mermaid.+MIT/);
 assert.match(read('extension/dist/THIRD_PARTY_NOTICES.txt'), /prosemirror-view.+MIT/);
+const readmeEntry = names.find((name) => /^extension\/README\.md$/i.test(name));
+assert.ok(readmeEntry, 'missing packaged README.md');
+const readme = read(readmeEntry);
+assert.match(readme, /https:\/\/github\.com\/HamedSanaei\/md-reader-rtl\b/);
+assert.match(readme, /MdReaderRTL-latest-win-x64-setup\.exe/);
+assert.match(readme, /MdReaderRTL-latest-win-x64-setup\.exe\.sha256/);
+assert.doesNotMatch(readme, /MdReaderRTL-0\.2\.4-win-x64-setup\.exe/);
+assert.match(readme, /https:\/\/github\.com\/HamedSanaei\/md-reader-rtl\/blob\/[^)\s]+\/docs\/USER_GUIDE\.md/);
 for (const item of [
   'media/fonts/Vazirmatn-Variable.woff2', 'media/viewer.js', 'media/viewer.css',
   'media/fonts/Dastkhat-Variable.woff2', 'media/fonts/Dastkhat-OFL.txt', 'package.nls.json',

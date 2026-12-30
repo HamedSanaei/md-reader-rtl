@@ -2,7 +2,7 @@ import { DOMSerializer } from 'prosemirror-model';
 import { EditorState, TextSelection } from 'prosemirror-state';
 import { EditorView } from 'prosemirror-view';
 import { baseKeymap, setBlockType, toggleMark, wrapIn } from 'prosemirror-commands';
-import { history, redo, undo } from 'prosemirror-history';
+import { history, undo as pmUndo } from 'prosemirror-history';
 import { keymap } from 'prosemirror-keymap';
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from 'prosemirror-schema-list';
 import { addColumnAfter, addRowAfter, deleteColumn, deleteRow, deleteTable, goToNextCell, tableEditing } from 'prosemirror-tables';
@@ -17,6 +17,16 @@ const { MAX_EDIT_LENGTH, MAX_VISUAL_BLOCKS, MAX_VISUAL_LENGTH, MAX_VISUAL_LINES,
 const nodes = schema.nodes;
 const marks = schema.marks;
 const viewSerializer = DOMSerializer.fromSchema(schema);
+const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || '');
+const MOD_LABEL = isMac ? 'Cmd' : 'Ctrl';
+const SHORTCUT_HINTS = {
+  editorBold: `${MOD_LABEL}+B`,
+  editorItalic: `${MOD_LABEL}+I`,
+  editorStrike: `${MOD_LABEL}+Shift+X`,
+  editorInlineCode: `${MOD_LABEL}+\``,
+  editorUndo: `${MOD_LABEL}+Z`,
+  editorRedo: isMac ? 'Cmd+Shift+Z' : 'Ctrl+Y',
+};
 
 function currentNode(state, type) {
   const { $from } = state.selection;
@@ -24,6 +34,12 @@ function currentNode(state, type) {
     if ($from.node(depth).type === type) return { node: $from.node(depth), position: $from.before(depth) };
   }
   return null;
+}
+
+function hasActiveMark(state, markType) {
+  const { from, $from, to, empty } = state.selection;
+  if (empty) return Boolean(markType.isInSet(state.storedMarks || $from.marks()));
+  return state.doc.rangeHasMark(from, to, markType);
 }
 
 function makeTable() {
@@ -52,25 +68,11 @@ function task(state, dispatch) {
   }));
 }
 
-function keyBindings() {
-  const nextCell = goToNextCell(1);
-  const previousCell = goToNextCell(-1);
-  return {
-    'Mod-b': toggleMark(marks.strong),
-    'Mod-i': toggleMark(marks.em),
-    'Mod-Shift-x': toggleMark(marks.strike),
-    'Mod-`': toggleMark(marks.code),
-    'Mod-z': undo,
-    'Mod-y': redo,
-    'Mod-Shift-z': redo,
-    Enter: splitListItem(nodes.list_item),
-    Tab: (state, dispatch) => nextCell(state, dispatch) || sinkListItem(nodes.list_item)(state, dispatch),
-    'Shift-Tab': (state, dispatch) => previousCell(state, dispatch) || liftListItem(nodes.list_item)(state, dispatch),
-  };
-}
-
 export function createVisualEditor(container, {
-  onChange, onProblem, onLimit, onBudgetExceeded, canRecover, t, showPreview,
+  onChange, onProblem, onLimit, onBudgetExceeded, canRecover,
+  onBreakGroup = () => {}, onUndo = () => false, onRedo = () => false,
+  historyState = () => ({ canUndo: false, canRedo: false }),
+  t, showPreview,
 }) {
   let source = '';
   let selected;
@@ -81,22 +83,117 @@ export function createVisualEditor(container, {
   let blocked = false;
   let docBlocks = 0;
   let docLines = 1;
+  let activationId = 0;
+  let pendingKind = null;
+  let opaquePastePending = false;
   const bar = document.createElement('div');
   bar.className = 'visual-formatting';
   bar.setAttribute('role', 'group');
   const blocks = document.createElement('div');
   blocks.className = 'visual-blocks';
   const modal = document.createElement('dialog');
+  modal.setAttribute('aria-labelledby', 'visual-dialog-title');
   const commands = [];
+  const toggleButtons = new Map();
   const sourceNotice = document.createElement('p');
   sourceNotice.className = 'editor-status';
   sourceNotice.hidden = true;
   container.append(bar, sourceNotice, blocks, modal);
 
+  function withKind(kind, action) {
+    pendingKind = kind;
+    try {
+      return action();
+    } finally {
+      pendingKind = null;
+    }
+  }
+
+  function formatCommand(command) {
+    return (state, dispatch, editor) => {
+      if (!dispatch) return command(state);
+      return withKind('format', () => command(state, dispatch, editor));
+    };
+  }
+
+  function performUndo() {
+    if (composing || modal.open) return false;
+    if (blocked) {
+      if (view) {
+        const ok = pmUndo(view.state, view.dispatch);
+        if (ok) view.focus();
+        refreshToolbar();
+        refreshHistory();
+        return ok;
+      }
+      if (rawSelection && selected) {
+        rawSelection.value = selected.raw;
+        lastAdmittedOpaque = selected.raw;
+        blocked = false;
+        onProblem(null);
+        rawSelection.focus();
+        refreshHistory();
+        return true;
+      }
+      return false;
+    }
+    return Boolean(onUndo());
+  }
+
+  function performRedo() {
+    if (composing || modal.open || blocked) return false;
+    return Boolean(onRedo());
+  }
+
+  function keyBindings() {
+    const nextCell = goToNextCell(1);
+    const previousCell = goToNextCell(-1);
+    return {
+      'Mod-b': formatCommand(toggleMark(marks.strong)),
+      'Mod-i': formatCommand(toggleMark(marks.em)),
+      'Mod-Shift-x': formatCommand(toggleMark(marks.strike)),
+      'Mod-`': formatCommand(toggleMark(marks.code)),
+      'Mod-z': () => { performUndo(); return true; },
+      'Mod-y': () => { performRedo(); return true; },
+      'Mod-Shift-z': () => { performRedo(); return true; },
+      Enter: formatCommand(splitListItem(nodes.list_item)),
+      Tab: (state, dispatch) => nextCell(state, dispatch) || formatCommand(sinkListItem(nodes.list_item))(state, dispatch),
+      'Shift-Tab': (state, dispatch) => previousCell(state, dispatch) || formatCommand(liftListItem(nodes.list_item))(state, dispatch),
+    };
+  }
+
+  container.addEventListener('keydown', (event) => {
+    if (event.defaultPrevented || modal.open || event.target?.closest?.('dialog')) return;
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+    const key = event.key.toLowerCase();
+    const isLatinLetter = /^[a-z]$/.test(key);
+    const isZ = key === 'z' || (!isLatinLetter && event.code === 'KeyZ');
+    const isY = key === 'y' || (!isLatinLetter && event.code === 'KeyY');
+    if (isZ && !event.shiftKey) {
+      event.preventDefault();
+      performUndo();
+    } else if ((isZ && event.shiftKey) || (isY && !event.shiftKey)) {
+      event.preventDefault();
+      performRedo();
+    }
+  });
+
+  blocks.addEventListener('beforeinput', (event) => {
+    if (event.inputType === 'historyUndo') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      performUndo();
+    } else if (event.inputType === 'historyRedo') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      performRedo();
+    }
+  }, true);
+
   function invoke(command) {
     if (!view) openBlock([...blocks.children].find((entry) => entry.block?.doc) || blocks.lastElementChild);
     if (!view || composing) return;
-    command(view.state, view.dispatch, view);
+    withKind('format', () => command(view.state, view.dispatch, view));
     if (!modal.open) view.focus();
   }
 
@@ -106,6 +203,7 @@ export function createVisualEditor(container, {
     control.addEventListener('click', () => action());
     bar.append(control);
     commands.push([control, key]);
+    return control;
   }
 
   function fields(key, definition, finish) {
@@ -113,6 +211,7 @@ export function createVisualEditor(container, {
     const form = document.createElement('form');
     form.method = 'dialog';
     const title = document.createElement('h2');
+    title.id = 'visual-dialog-title';
     title.textContent = t(key);
     form.append(title);
     const inputs = definition.map(([label, value, max]) => {
@@ -141,8 +240,9 @@ export function createVisualEditor(container, {
       else error.textContent = t('editorInvalidField');
     });
     modal.replaceChildren(form);
-    modal.addEventListener('close', () => view?.focus(), { once: true });
+    modal.addEventListener('close', () => { view?.focus(); refreshHistory(); }, { once: true });
     modal.showModal();
+    refreshHistory();
   }
 
   function link() {
@@ -152,9 +252,9 @@ export function createVisualEditor(container, {
       fields('editorLink', [['editorUrl', '', 4096], ['editorLabel', label, 500]], ([url, text]) => {
         if (!view || view.state !== state) return false;
         if (!url && from !== to) {
-          view.dispatch(state.tr.removeMark(from, to, marks.link));
+          withKind('format', () => view.dispatch(state.tr.removeMark(from, to, marks.link)));
         } else if (safeLink(url) && text) {
-          view.dispatch(state.tr.replaceWith(from, to, schema.text(text, [marks.link.create({ url })])));
+          withKind('format', () => view.dispatch(state.tr.replaceWith(from, to, schema.text(text, [marks.link.create({ url })]))));
         } else return false;
         return true;
       });
@@ -167,7 +267,7 @@ export function createVisualEditor(container, {
       fields('editorImage', [['editorPath', '', 4096], ['editorLabel', '', 500]], ([url, alt]) => {
         url = url.replaceAll(' ', '%20');
         if (!view || view.state !== state || !safeImage(url)) return false;
-        view.dispatch(state.tr.replaceSelectionWith(nodes.image.create({ url, alt })));
+        withKind('format', () => view.dispatch(state.tr.replaceSelectionWith(nodes.image.create({ url, alt }))));
         showPreview();
         return true;
       });
@@ -181,8 +281,10 @@ export function createVisualEditor(container, {
       fields('editorLanguage', [['editorLanguage', fence?.node.attrs.language || '', 40]], ([value]) => {
         if (!view || view.state !== state || !/^[a-z0-9_+.#-]{0,40}$/i.test(value) ||
             /^(?:mermaid|math|katex|latex|tex)$/i.test(value)) return false;
-        if (fence) view.dispatch(state.tr.setNodeMarkup(fence.position, undefined, { language: value }));
-        else setBlockType(nodes.code_block, { language: value })(state, view.dispatch);
+        withKind('format', () => {
+          if (fence) view.dispatch(state.tr.setNodeMarkup(fence.position, undefined, { language: value }));
+          else setBlockType(nodes.code_block, { language: value })(state, view.dispatch);
+        });
         return true;
       });
       return true;
@@ -200,12 +302,24 @@ export function createVisualEditor(container, {
     invoke(setBlockType(level ? nodes.heading : nodes.paragraph, level ? { level } : undefined));
   });
   bar.append(format);
+  for (const [key, mark] of [
+    ['editorBold', marks.strong],
+    ['editorItalic', marks.em],
+    ['editorStrike', marks.strike],
+    ['editorInlineCode', marks.code],
+  ]) {
+    const control = add(key, () => invoke(toggleMark(mark)));
+    control.setAttribute('aria-pressed', 'false');
+    toggleButtons.set(mark, control);
+  }
   for (const [key, command] of [
-    ['editorBold', toggleMark(marks.strong)], ['editorItalic', toggleMark(marks.em)],
-    ['editorStrike', toggleMark(marks.strike)], ['editorInlineCode', toggleMark(marks.code)],
     ['editorQuote', wrapIn(nodes.blockquote)], ['editorRule', insert(nodes.horizontal_rule.create())],
     ['editorBullet', wrapInList(nodes.bullet_list)], ['editorOrdered', wrapInList(nodes.ordered_list)],
-    ['editorTask', task], ['editorCode', setBlockType(nodes.code_block)], ['editorUndo', undo], ['editorRedo', redo],
+    ['editorTask', task], ['editorCode', setBlockType(nodes.code_block)],
+  ]) add(key, () => invoke(command));
+  const undoButton = add('editorUndo', performUndo);
+  const redoButton = add('editorRedo', performRedo);
+  for (const [key, command] of [
     ['editorTable', (state, dispatch) => insert(makeTable())(state, dispatch)],
     ['editorAddRow', addRowAfter], ['editorAddColumn', addColumnAfter],
     ['editorDeleteRow', deleteRow], ['editorDeleteColumn', deleteColumn], ['editorDeleteTable', deleteTable],
@@ -219,8 +333,9 @@ export function createVisualEditor(container, {
     format.setAttribute('aria-label', t('editorParagraph'));
     for (const option of format.options) option.textContent = option.value === '0' ? t('editorParagraph') : t('editorHeading') + ' ' + option.value;
     for (const [control, key] of commands) {
-      control.textContent = t(key);
-      control.title = t(key);
+      const label = t(key);
+      control.textContent = label;
+      control.title = SHORTCUT_HINTS[key] ? `${label} (${SHORTCUT_HINTS[key]})` : label;
     }
     for (const entry of blocks.querySelectorAll('[data-editor-label]')) {
       entry.setAttribute('aria-label', t(entry.dataset.editorLabel));
@@ -281,7 +396,7 @@ export function createVisualEditor(container, {
     return true;
   }
 
-  function updateOpaque(value) {
+  function updateOpaque(value, { kind = null } = {}) {
     // Source changes are explicit and do not go through the Visual serializer.
     const { start, end } = selected;
     const normalized = value.replace(/\r\n?/g, '\n');
@@ -303,8 +418,10 @@ export function createVisualEditor(container, {
       lastAdmittedOpaque = normalized;
       blocked = true;
       onProblem(attempt, 'budget');
+      refreshHistory();
       return;
     }
+    if (normalized === selected.raw && !blocked) return;
     const lineDelta = countNewlines(normalized) - countNewlines(selected.raw);
     const needsFullCheck = start < frontmatterLength(source) || start === 0 ||
       docLines + lineDelta > MAX_VISUAL_LINES || normalized.includes('\n') || selected.raw.includes('\n');
@@ -324,7 +441,17 @@ export function createVisualEditor(container, {
     }
     blocked = false;
     onProblem(null);
-    onChange(source);
+    const groupable = !kind;
+    const caret = rawSelection ? { from: rawSelection.selectionStart ?? 0, to: rawSelection.selectionEnd ?? 0 } : {};
+    onChange(source, {
+      source: 'visual',
+      activationId,
+      groupable,
+      breakBefore: Boolean(kind),
+      breakAfter: Boolean(kind),
+      undoHint: { offset: start, opaque: true, append: false, ...caret },
+      redoHint: { offset: start, opaque: true, append: false, ...caret },
+    });
     if (!budget) onBudgetExceeded();
   }
 
@@ -335,6 +462,7 @@ export function createVisualEditor(container, {
     textarea.dir = 'auto';
     textarea.value = selected.raw;
     lastAdmittedOpaque = selected.raw;
+    opaquePastePending = false;
     textarea.setAttribute('aria-label', t('editorOpaque'));
     textarea.addEventListener('paste', (event) => {
       const text = event.clipboardData?.getData('text/plain');
@@ -348,27 +476,61 @@ export function createVisualEditor(container, {
           (candidateSourceLen > MAX_VISUAL_LENGTH && candidateVal.length + selected.raw.length > MAX_VISUAL_RECOVERY)) {
         event.preventDefault();
         onLimit();
+        return;
       }
+      opaquePastePending = true;
     });
-    textarea.addEventListener('compositionstart', () => { composing = true; });
+    textarea.addEventListener('compositionstart', () => {
+      composing = true;
+      onBreakGroup();
+      refreshHistory();
+    });
     textarea.addEventListener('compositionend', () => {
       composing = false;
-      updateOpaque(textarea.value);
+      updateOpaque(textarea.value, { kind: 'ime' });
+      refreshHistory();
     });
-    textarea.addEventListener('input', () => { if (!composing) updateOpaque(textarea.value); });
+    textarea.addEventListener('input', () => {
+      if (composing) return;
+      const kind = opaquePastePending ? 'paste' : null;
+      opaquePastePending = false;
+      updateOpaque(textarea.value, { kind });
+    });
     entry.replaceChildren(textarea);
     rawSelection = textarea;
     textarea.focus();
+    refreshToolbar();
+    refreshHistory();
   }
 
   function refreshToolbar() {
-    if (!view) return;
+    if (!view) {
+      format.value = '0';
+      for (const control of toggleButtons.values()) control.setAttribute('aria-pressed', 'false');
+      return;
+    }
     const header = currentNode(view.state, nodes.heading);
     format.value = String(header?.node.attrs.level || 0);
+    for (const [mark, control] of toggleButtons) {
+      control.setAttribute('aria-pressed', String(hasActiveMark(view.state, mark)));
+    }
+  }
+
+  function refreshHistory() {
+    if (blocked) {
+      undoButton.disabled = composing || modal.open || (view ? !pmUndo(view.state) : !rawSelection);
+      redoButton.disabled = true;
+      return;
+    }
+    const state = historyState();
+    undoButton.disabled = composing || modal.open || !state.canUndo;
+    redoButton.disabled = composing || modal.open || !state.canRedo;
   }
 
   function openBlock(entry, coordinates) {
     if (!entry || composing || blocked || entry === selected?.element) return;
+    activationId++;
+    onBreakGroup();
     if (selected) {
       const prior = selected.element;
       if (rawSelection && selected.raw !== selected.originalRaw) {
@@ -405,16 +567,48 @@ export function createVisualEditor(container, {
     view = new EditorView(entry, {
       state: EditorState.create({
         doc: selected.doc,
-        plugins: [history(), keymap(keyBindings()), keymap(baseKeymap), tableEditing()],
+        // Local ProseMirror history is kept per-transaction strictly for rejected-model recovery.
+        // Use -1 (truthy) because prosemirror-history falls back to 500ms on falsy 0.
+        plugins: [history({ newGroupDelay: -1 }), keymap(keyBindings()), keymap(baseKeymap), tableEditing()],
       }),
       attributes: { 'aria-label': t('editorVisual'), dir: 'auto', spellcheck: 'false' },
       handleDOMEvents: {
-        compositionstart() { composing = true; return false; },
+        beforeinput(_editor, event) {
+          if (event.inputType === 'historyUndo') {
+            event.preventDefault();
+            performUndo();
+            return true;
+          }
+          if (event.inputType === 'historyRedo') {
+            event.preventDefault();
+            performRedo();
+            return true;
+          }
+          return false;
+        },
+        compositionstart() {
+          composing = true;
+          onBreakGroup();
+          refreshHistory();
+          return false;
+        },
         compositionend(editor) {
           setTimeout(() => {
             if (view !== editor) return;
             composing = false;
-            if (!blocked) onChange(source);
+            if (!blocked && selected) {
+              const offset = selected.start + selected.prefix;
+              onChange(source, {
+                source: 'visual',
+                activationId,
+                groupable: false,
+                breakBefore: true,
+                breakAfter: true,
+                undoHint: { offset, opaque: false, append: false },
+                redoHint: { offset, opaque: false, append: false },
+              });
+            }
+            refreshHistory();
           }, 40);
           return false;
         },
@@ -429,11 +623,13 @@ export function createVisualEditor(container, {
           onLimit();
           return true;
         }
-        editor.dispatch(editor.state.tr.insertText(normalized));
+        withKind('paste', () => editor.dispatch(editor.state.tr.insertText(normalized)));
         return true;
       },
       handleDrop(_editor, event) { event.preventDefault(); event.stopPropagation(); return true; },
       dispatchTransaction(transaction) {
+        const kind = pendingKind;
+        pendingKind = null;
         const nextState = view.state.apply(transaction);
         if (!transaction.docChanged) {
           view.updateState(nextState);
@@ -441,6 +637,10 @@ export function createVisualEditor(container, {
           return;
         }
         const doc = nextState.doc;
+        const beforeOffset = selected.start + selected.prefix;
+        const emptyAppendBefore = Boolean(selected.append && !selected.raw);
+        const beforeSelection = { from: view.state.selection.from, to: view.state.selection.to };
+        const afterSelection = { from: nextState.selection.from, to: nextState.selection.to };
         try {
           const original = doc.eq(selected.originalDoc);
           const text = original ? selected.originalRaw : serializeMarkdown(doc, selected.cells);
@@ -448,7 +648,18 @@ export function createVisualEditor(container, {
           view.updateState(nextState);
           blocked = false;
           onProblem(null);
-          if (changed) onChange(source);
+          if (changed) {
+            const groupable = !composing && !kind;
+            onChange(source, {
+              source: 'visual',
+              activationId,
+              groupable,
+              breakBefore: Boolean(kind),
+              breakAfter: Boolean(kind),
+              undoHint: { offset: beforeOffset, opaque: false, append: emptyAppendBefore, ...beforeSelection },
+              redoHint: { offset: selected.start + selected.prefix, opaque: false, append: false, ...afterSelection },
+            });
+          }
         } catch (error) {
           const estimated = estimateVisualJsonSize(doc, selected.raw, MAX_VISUAL_RECOVERY);
           const attempt = estimated <= MAX_VISUAL_RECOVERY
@@ -457,6 +668,7 @@ export function createVisualEditor(container, {
           if (!attempt) {
             onLimit();
             refreshToolbar();
+            refreshHistory();
             return;
           }
           view.updateState(nextState);
@@ -464,6 +676,7 @@ export function createVisualEditor(container, {
           onProblem(attempt, error?.budget ? 'budget' : 'unrepresentable');
         }
         refreshToolbar();
+        refreshHistory();
       },
     });
     if (coordinates) {
@@ -472,6 +685,7 @@ export function createVisualEditor(container, {
     }
     view.focus();
     refreshToolbar();
+    refreshHistory();
   }
 
   function paintBlock(element) {
@@ -480,18 +694,18 @@ export function createVisualEditor(container, {
     element.tabIndex = 0;
     element.replaceChildren();
     if (block.append || !block.doc) {
-        const label = block.append ? 'editorNewBlock' : 'editorOpaque';
-        const control = document.createElement('button');
-        control.type = 'button';
-        control.dataset.editorLabel = label;
-        control.textContent = t(label);
-        element.append(control);
-        if (!block.append) {
-          const excerpt = document.createElement('pre');
-          excerpt.dir = 'auto';
-          excerpt.textContent = block.raw.split('\n', 4).join('\n');
-          element.append(excerpt);
-        }
+      const label = block.append ? 'editorNewBlock' : 'editorOpaque';
+      const control = document.createElement('button');
+      control.type = 'button';
+      control.dataset.editorLabel = label;
+      control.textContent = t(label);
+      element.append(control);
+      if (!block.append) {
+        const excerpt = document.createElement('pre');
+        excerpt.dir = 'auto';
+        excerpt.textContent = block.raw.split('\n', 4).join('\n');
+        element.append(excerpt);
+      }
     } else {
       element.append(viewSerializer.serializeFragment(block.doc.content));
     }
@@ -526,6 +740,8 @@ export function createVisualEditor(container, {
     for (const block of models) fragment.append(createBlock(block));
     fragment.append(createBlock(appendBlock()));
     blocks.append(fragment);
+    refreshToolbar();
+    refreshHistory();
     return true;
   }
 
@@ -535,18 +751,69 @@ export function createVisualEditor(container, {
     return renderModels(models);
   }
 
+  function findBlockForHint(hint) {
+    const entries = [...blocks.children];
+    if (!entries.length) return null;
+    if (hint?.append) return entries.at(-1);
+    const offset = Number.isSafeInteger(hint?.offset) && hint.offset >= 0 ? hint.offset : 0;
+    const exact = entries.find(({ block }) => !block.append && block.start <= offset && offset <= block.end);
+    if (exact) return exact;
+    const after = entries.find(({ block }) => !block.append && block.start >= offset);
+    return after || entries.find(({ block }) => !block.append) || entries[0];
+  }
+
+  function setSource(next, force = false) {
+    if (next === source && blocks.childElementCount && !force && !blocked) return true;
+    const models = sourceBlocks(next);
+    if (!models) return false;
+    if (modal.open) modal.close();
+    source = next;
+    composing = blocked = false;
+    return renderModels(models);
+  }
+
+  function applyHistorySource(next, hint) {
+    if (!setSource(next, true)) return false;
+    const target = findBlockForHint(hint);
+    if (target) {
+      if (hint?.append) {
+        target.focus();
+      } else if (hint?.opaque ? !target.block.doc : Boolean(target.block.doc)) {
+        openBlock(target);
+        if (view && Number.isSafeInteger(hint?.from) && Number.isSafeInteger(hint?.to)) {
+          const maxPos = view.state.doc.content.size;
+          const from = Math.min(Math.max(0, hint.from), maxPos);
+          const to = Math.min(Math.max(0, hint.to), maxPos);
+          try {
+            view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to)));
+          } catch {
+            // Fall back cleanly to default block selection when positions differ.
+          }
+        } else if (rawSelection && Number.isSafeInteger(hint?.from) && Number.isSafeInteger(hint?.to)) {
+          const maxLen = rawSelection.value.length;
+          const from = Math.min(Math.max(0, hint.from), maxLen);
+          const to = Math.min(Math.max(0, hint.to), maxLen);
+          rawSelection.setSelectionRange(from, to);
+        }
+      } else {
+        target.focus();
+      }
+    }
+    refreshHistory();
+    return true;
+  }
+
   updateLabels();
+  refreshToolbar();
+  refreshHistory();
   return {
     get composing() { return composing; },
-    setSource(next, force = false) {
-      if (next === source && blocks.childElementCount && !force && !blocked) return true;
-      const models = sourceBlocks(next);
-      if (!models) return false;
-      if (modal.open) modal.close();
-      source = next;
-      composing = blocked = false;
-      return renderModels(models);
-    },
+    setSource,
+    applyHistorySource,
+    canApplySource: (next) => Boolean(withinVisualBudget(next)),
+    undo: performUndo,
+    redo: performRedo,
+    refreshHistory,
     updateLabels,
   };
 }
