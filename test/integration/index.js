@@ -429,6 +429,113 @@ async function run() {
     await recoveryFrame.getByRole('button', { name: 'Discard recovered draft', exact: true }).click();
     await closeTabs();
 
+    // P1 concurrent native revision while a Visual table attempt is unresolved:
+    // native edits before the table (including an over-budget native edit) must NOT replace the live
+    // attempted block, clear host recovery, or hide recovery controls; closing/reopening must still
+    // recover the original matching Markdown, range, and marker while leaving the newer native file intact.
+    recoveryFile = vscode.Uri.file(path.join(workspace, 'recovery-concurrent.md'));
+    const concurrentOriginal = '# Concurrent recovery\n\nIntro block\n\n| ColA | ColB |\n| --- | --- |\n| cell1 | cell2 |\n';
+    fs.writeFileSync(recoveryFile.fsPath, concurrentOriginal);
+    await vscode.commands.executeCommand('mdReaderRtl.openViewer', recoveryFile);
+    recoveryFrame = await findWebview(browser, 'Concurrent recovery');
+    const concurrentDoc = await vscode.workspace.openTextDocument(recoveryFile);
+    const baseVersion = concurrentDoc.version;
+    await recoveryFrame.locator('#visual-mode').click();
+    await recoveryFrame.locator('#markdown-visual .visual-block td').first().click();
+    const concurrentProse = recoveryFrame.locator('.ProseMirror');
+    await concurrentProse.locator('table').waitFor();
+    const concurrentMarker = 'VSIXCONCURRENT7319';
+    await insertPlainText(concurrentProse, `lineA\n${concurrentMarker}`);
+    await recoveryFrame.locator('#editor-pane[data-recovery-state="retained"]').waitFor({ timeout: 5000 });
+    await recoveryFrame.waitForFunction(() =>
+      window.__lastDraftSequence >= 1 && window.__lastDraftReceipt?.sequence === window.__lastDraftSequence &&
+      window.__lastDraftReceipt.retained, undefined, { timeout: 5000 });
+
+    // Modify and save the native TextDocument BEFORE the table.
+    const nativePrefix = 'Native prefix before table\n\n';
+    const nativeUpdate = new vscode.WorkspaceEdit();
+    nativeUpdate.insert(recoveryFile, new vscode.Position(0, 0), nativePrefix);
+    assert.ok(await vscode.workspace.applyEdit(nativeUpdate));
+    assert.ok(await concurrentDoc.save());
+    const newerNativeText = concurrentDoc.getText();
+    assert.equal(newerNativeText, nativePrefix + concurrentOriginal);
+
+    // Wait for custom editor to reflect the concurrent native revision without discarding the attempt.
+    await recoveryFrame.locator('#editor-pane .editor-status').first().getByText(/changed in another editor/i).waitFor({ timeout: 5000 });
+    assert.equal(await recoveryFrame.getByRole('button', { name: 'Copy draft', exact: true }).isVisible(), true);
+    assert.equal(await recoveryFrame.getByRole('button', { name: 'Open Source', exact: true }).isVisible(), true);
+    assert.equal(await recoveryFrame.getByRole('button', { name: 'Load current text', exact: true }).isVisible(), true);
+
+    await recoveryFrame.getByRole('button', { name: 'Copy draft', exact: true }).click();
+    await recoveryFrame.locator('#reader-status').getByText('Draft copied to clipboard.', { exact: true }).waitFor({ timeout: 5000 });
+    const liveCopied = JSON.parse(await vscode.env.clipboard.readText());
+    assert.equal(liveCopied.revision, baseVersion, 'live copy must keep original base revision');
+    assert.equal(liveCopied.markdown, concurrentOriginal, 'live copy must keep original pre-change Markdown');
+    assert.equal(
+      liveCopied.markdown.slice(liveCopied.attemptedBlock.start, liveCopied.attemptedBlock.end),
+      liveCopied.attemptedBlock.source,
+      'live copy range must match original Markdown'
+    );
+    assert.match(JSON.stringify(liveCopied.attemptedBlock.visualBlock), new RegExp(concurrentMarker));
+
+    // Attempt to click an unrelated Visual block -> must NOT switch away or discard the unresolved attempt.
+    await recoveryFrame.locator('#markdown-visual .visual-block p', { hasText: 'Intro block' }).click();
+    await sleep(150);
+    assert.ok((await concurrentProse.innerText()).includes(concurrentMarker), 'unrelated click must not clear attempted table cell');
+
+    // A newer native document exceeding the Visual budget must NOT trigger automatic Source fallback or hide recovery.
+    const overBudgetText = Array.from({ length: 530 }, (_, i) => `Budget paragraph ${i}`).join('\n\n') + '\n';
+    const overBudgetEdit = new vscode.WorkspaceEdit();
+    overBudgetEdit.replace(
+      recoveryFile,
+      new vscode.Range(new vscode.Position(0, 0), concurrentDoc.positionAt(concurrentDoc.getText().length)),
+      overBudgetText
+    );
+    assert.ok(await vscode.workspace.applyEdit(overBudgetEdit));
+    assert.ok(await concurrentDoc.save());
+    await sleep(250);
+    assert.equal(await recoveryFrame.locator('#markdown-visual').isVisible(), true, 'over-budget external edit must not hide unresolved attempt');
+    assert.equal(sourceBesideReader(recoveryFile), false, 'over-budget external edit must not auto-open Source over unresolved attempt');
+
+    // Restore newerNativeText as the saved native document before close/reopen.
+    const restoreNative = new vscode.WorkspaceEdit();
+    restoreNative.replace(
+      recoveryFile,
+      new vscode.Range(new vscode.Position(0, 0), concurrentDoc.positionAt(concurrentDoc.getText().length)),
+      newerNativeText
+    );
+    assert.ok(await vscode.workspace.applyEdit(restoreNative));
+    assert.ok(await concurrentDoc.save());
+
+    // Close and reopen custom editor -> verify host recovery still contains exact original payload & marker, while newer native file stays unchanged.
+    await closeTabs();
+    await sleep(350);
+    await vscode.commands.executeCommand('mdReaderRtl.openViewer', recoveryFile);
+    recoveryFrame = await findWebview(browser, 'Concurrent recovery');
+    const reopenedConcurrentDoc = await vscode.workspace.openTextDocument(recoveryFile);
+    await recoveryFrame.getByRole('button', { name: 'Copy recovered draft', exact: true }).click({ timeout: 4500 });
+    const reopenedPayload = JSON.parse(await vscode.env.clipboard.readText());
+    assert.equal(reopenedPayload.revision, baseVersion);
+    assert.equal(reopenedPayload.markdown, concurrentOriginal);
+    assert.equal(
+      reopenedPayload.markdown.slice(reopenedPayload.attemptedBlock.start, reopenedPayload.attemptedBlock.end),
+      reopenedPayload.attemptedBlock.source
+    );
+    assert.match(JSON.stringify(reopenedPayload.attemptedBlock.visualBlock), new RegExp(concurrentMarker));
+    assert.equal(reopenedConcurrentDoc.getText(), newerNativeText, 'recovery must never overwrite newer native document');
+
+    // Explicitly discard recovery and verify ordinary Visual editing resumes on the newer native document.
+    await recoveryFrame.getByRole('button', { name: 'Discard recovered draft', exact: true }).click();
+    await recoveryFrame.locator('#visual-mode').click();
+    await recoveryFrame.locator('#markdown-visual .visual-block p', { hasText: 'Native prefix before table' }).click();
+    const resumedProse = recoveryFrame.locator('.ProseMirror');
+    await resumedProse.waitFor();
+    await resumedProse.press('End');
+    await insertPlainText(resumedProse, ' resumed');
+    await until(() => reopenedConcurrentDoc.getText().includes('Native prefix before table resumed'), 'ordinary Visual editing resumes after explicit discard');
+    if (reopenedConcurrentDoc.isDirty) await reopenedConcurrentDoc.save();
+    await closeTabs();
+
     const simultaneous = vscode.Uri.file(path.join(workspace, 'simultaneous.md'));
     fs.writeFileSync(simultaneous.fsPath, '# Shared views\n\nOriginal paragraph\n');
     await vscode.commands.executeCommand('mdReaderRtl.openViewer', simultaneous);

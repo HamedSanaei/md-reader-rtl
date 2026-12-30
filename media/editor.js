@@ -17,7 +17,9 @@ export function createEditor({ host, content, t, notify, openSource }) {
   let diskConflict = false;
   let counter = 0;
   let sequence = 0;
+  let draftRevision = null;
   let attempt = null;
+  let attemptRevision = null;
   let attemptReason = 'unrepresentable';
   let limitReached = false;
   let pendingSourceFallback = false;
@@ -112,15 +114,24 @@ export function createEditor({ host, content, t, notify, openSource }) {
     }, 5000);
   }
 
+  function recoveryRevision() {
+    return attempt ? (attemptRevision ?? draftRevision ?? revision) : (draftRevision ?? revision);
+  }
+
   function recoveryPayload() {
-    return buildRecoveryPayload({ session, revision, markdown: draft, attempt });
+    return buildRecoveryPayload({ session, revision: recoveryRevision(), markdown: draft, attempt });
   }
 
   function canRecoverAttempt(attemptObj) {
     try {
       const encoded = JSON.stringify(attemptObj);
       if (encoded.length > MAX_VISUAL_RECOVERY) return null;
-      const full = buildRecoveryPayload({ session, revision, markdown: draft, attempt: attemptObj });
+      const full = buildRecoveryPayload({
+        session,
+        revision: attemptRevision ?? draftRevision ?? revision,
+        markdown: draft,
+        attempt: attemptObj,
+      });
       if (full.length > MAX_VISUAL_RECOVERY) return null;
       return encoded;
     } catch {
@@ -170,8 +181,10 @@ export function createEditor({ host, content, t, notify, openSource }) {
   function loadCurrent() {
     if (inflight) return;
     draft = current;
+    draftRevision = revision ?? null;
     conflicting = false;
     attempt = null;
+    attemptRevision = null;
     attemptReason = 'unrepresentable';
     limitReached = false;
     pendingSourceFallback = false;
@@ -253,6 +266,10 @@ export function createEditor({ host, content, t, notify, openSource }) {
   }
 
   function requestSourceFallback() {
+    if (attempt || conflicting) {
+      pendingSourceFallback = false;
+      return;
+    }
     notify(t('editorVisualBudget'));
     if (inflight || composing || visual?.composing) {
       pendingSourceFallback = true;
@@ -302,7 +319,10 @@ export function createEditor({ host, content, t, notify, openSource }) {
 
   function rememberDraft() {
     if (!session || host.isDesktop) return;
-    const message = { type: 'editorDraft', session, revision, sequence: ++sequence, value: draft, attempt: attempt ?? undefined };
+    const message = {
+      type: 'editorDraft', session, revision: recoveryRevision(), sequence: ++sequence,
+      value: draft, attempt: attempt ?? undefined,
+    };
     if (!validEditorMessage(message)) {
       draftReceiptState = 'failed';
       notify(t('editorRecoveryFailed'));
@@ -318,6 +338,11 @@ export function createEditor({ host, content, t, notify, openSource }) {
   function visualProblem(problem, reason = 'unrepresentable') {
     const hadProblem = Boolean(attempt);
     attempt = problem;
+    if (problem) {
+      if (attemptRevision === null) attemptRevision = draftRevision ?? revision ?? null;
+    } else {
+      attemptRevision = null;
+    }
     attemptReason = problem ? reason : 'unrepresentable';
     if (!problem) limitReached = false;
     if (!hadProblem && !problem) return;
@@ -451,7 +476,7 @@ export function createEditor({ host, content, t, notify, openSource }) {
       if (own) {
         inflight = null;
         expectReply();
-        if (draft !== current) conflicting = true;
+        if (attempt || draft !== current) conflicting = true;
         pendingSourceFallback = false;
         cancelSave();
         updateLayout();
@@ -464,19 +489,24 @@ export function createEditor({ host, content, t, notify, openSource }) {
     const previous = current;
     current = state.source;
     revision = state.revision;
+    if (draftRevision === null && !attempt && !conflicting) draftRevision = revision;
     if (own) {
       if (!state.accepted || inflight.expected !== current) {
-        conflicting = draft !== current;
+        conflicting = Boolean(attempt) || draft !== current;
         if (conflicting) pendingSourceFallback = false;
-      } else conflicting = false;
+      } else {
+        conflicting = false;
+        if (!attempt) draftRevision = revision;
+      }
       inflight = null;
       expectReply();
     } else if (current !== previous) {
-      if (inflight || draft !== previous || composing || visual?.composing) {
+      if (attempt || inflight || draft !== previous || composing || visual?.composing) {
         conflicting = true;
         pendingSourceFallback = false;
       } else {
         draft = current;
+        draftRevision = revision;
         replaceSurface();
       }
     }
@@ -501,7 +531,9 @@ export function createEditor({ host, content, t, notify, openSource }) {
     sequence = 0;
     receivedSequence = 0;
     draftReceiptState = 'idle';
+    draftRevision = null;
     attempt = null;
+    attemptRevision = null;
     attemptReason = 'unrepresentable';
     mode = 'reader';
     current = draft = '';

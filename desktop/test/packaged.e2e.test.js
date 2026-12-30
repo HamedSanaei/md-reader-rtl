@@ -870,7 +870,19 @@ test('packaged Visual fallback preserves recovery on copy failure, bounds oversi
     assert.match(copied.markdown, /Desktop fallback/);
     assert.match(JSON.stringify(copied.attemptedBlock.visualBlock), /line2/);
 
-    // Open Source switches to Raw non-destructively (retaining attempt for Copy until Load current text).
+    // External disk edit while attempt is unresolved must preserve the original attempt/Markdown and block unrelated edits.
+    const externalDiskText = 'External prefix before table\n\n' + initial;
+    fs.writeFileSync(docFile, externalDiskText, 'utf8');
+    await page.locator('#editor-pane .editor-status').first().getByText(/changed in another editor/i).waitFor({ timeout: 5000 });
+    await page.locator('#markdown-visual .visual-block p', { hasText: 'Seed paragraph' }).click();
+    await page.waitForTimeout(80);
+    await page.getByRole('button', { name: 'Copy draft', exact: true }).click();
+    await page.getByText('Draft copied to clipboard.', { exact: true }).waitFor();
+    const copiedAfterDisk = JSON.parse(await app.evaluate(({ clipboard }) => clipboard.readText()));
+    assert.equal(copiedAfterDisk.markdown, initial);
+    assert.match(JSON.stringify(copiedAfterDisk.attemptedBlock.visualBlock), /line2/);
+
+    // Open Source switches to Raw non-destructively (showing original draft and retaining attempt for Copy until Load current text).
     await page.getByRole('button', { name: 'Open Source', exact: true }).click();
     const raw = page.locator('#markdown-source');
     await raw.waitFor();
@@ -878,6 +890,7 @@ test('packaged Visual fallback preserves recovery on copy failure, bounds oversi
     assert.equal(await page.getByRole('button', { name: 'Copy draft', exact: true }).isVisible(), true);
     await page.getByRole('button', { name: 'Load current text', exact: true }).click();
     await page.getByRole('button', { name: 'Copy draft', exact: true }).waitFor({ state: 'hidden' });
+    assert.equal(await raw.inputValue(), externalDiskText);
 
     // Visual repeated 120 KiB pastes stop at the recovery cap and Undo returns cleanly.
     await page.locator('#visual-mode').click();

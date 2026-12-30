@@ -816,3 +816,154 @@ test('FIX 3: lost edit and Save As acknowledgements recover via Retry synchroniz
   assert.equal(await page.getByRole('button', { name: 'Load current text', exact: true }).isVisible(), true);
   assert.deepEqual(errors, []);
 });
+
+test('P1 concurrent native revision preserves unresolved Visual attempt, original Markdown/range, and recovery controls', { timeout: 60_000 }, async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE || undefined, args: ['--no-sandbox'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const origin = 'http://127.0.0.1:34915';
+  const root = path.resolve(__dirname, '..');
+  const nonce = 'concurrent-attempt-fixture';
+  const session = 'c3b10248-96a1-4b5a-9b99-82f84a7c9e21';
+  const originalSource = '# Concurrent doc\n\nUnrelated intro paragraph\n\n| ColA | ColB |\n| --- | --- |\n| one | two |\n';
+  let source = originalSource;
+  let revision = 3;
+  let hostDraft = null;
+  let copiedPayloads = [];
+  let posted = [];
+  const push = (payload) => page.evaluate((data) => window.sendHost(data), payload);
+  const state = (extra = {}) => ({ type: 'editorState', session, revision, source, dirty: false, ...extra });
+  const preview = () => ({
+    type: 'render', editorAvailable: true, revision, html: '<h1>Concurrent doc</h1>', dir: 'ltr', headings: [],
+    mode: 'auto', fontSize: 17, appearance: 'light', ui: languagePayload('en'),
+  });
+  await page.exposeFunction('hostMessage', async (message) => {
+    posted.push(message);
+    if (message.type === 'ready') await push(preview());
+    if (message.type === 'editorMode') await push(state({ mode: message.value }));
+    if (message.type === 'editorDraft') {
+      hostDraft = message;
+      await push({ type: 'editorDraftReceipt', session, sequence: message.sequence, retained: true });
+    }
+    if (message.type === 'editorDiscardDraft') {
+      hostDraft = null;
+    }
+    if (message.type === 'editorEdit') {
+      assert.equal(message.revision, revision);
+      source = applyChange(source, message.change);
+      revision++;
+      await push(state({ request: message.request, accepted: true }));
+    }
+    if (message.type === 'editorCopyDraft') {
+      copiedPayloads.push(message.value);
+      await push({ type: 'editorCopyResult', session, request: message.request, ok: true });
+    }
+  });
+  await page.addInitScript(() => {
+    window.MdReaderHost = {
+      isDesktop: false,
+      postMessage: window.hostMessage,
+      onMessage: (listener) => { window.sendHost = listener; },
+      getState: () => ({}),
+      setState: () => {},
+    };
+  });
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/') {
+      return route.fulfill({ contentType: 'text/html', body: shell({
+        host: 'vscode', css: '/media/viewer.css', js: '/media/viewer.js',
+        navigation: '/media/navigation.js', editor: '/dist/editor.js', nonce,
+        csp: `default-src 'none'; script-src 'nonce-${nonce}' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'`,
+      }) });
+    }
+    const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };
+    return route.fulfill({ contentType: types[path.extname(url.pathname)], body: await fs.readFile(path.join(root, url.pathname.slice(1))) });
+  });
+
+  await page.goto(origin);
+  await page.locator('#content h1').waitFor();
+  await page.locator('#visual-mode').click();
+  await page.locator('#markdown-visual .visual-block td').first().click();
+  const prose = page.locator('.ProseMirror');
+  await prose.locator('table').waitFor();
+
+  const marker = 'CONCURRENTATTEMPT9182';
+  await prose.evaluate((element, value) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', value);
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, `lineA\n${marker}`);
+  await page.locator('#editor-pane[data-recovery-state="retained"]').waitFor();
+  assert.ok(hostDraft?.attempt, 'host must retain initial attempt');
+  const initialAttempt = JSON.parse(hostDraft.attempt);
+  assert.equal(originalSource.slice(initialAttempt.start, initialAttempt.end), initialAttempt.source);
+  assert.equal(hostDraft.revision, 3);
+
+  // Concurrent native edit inserts content BEFORE the table and advances revision.
+  const newerNative = 'Inserted before table\n\n' + originalSource;
+  source = newerNative;
+  revision = 4;
+  await push(state());
+  await page.locator('#editor-pane .editor-status').first().getByText(/changed in another editor/i).waitFor();
+
+  // Original attempted edit stays live in Visual, recovery actions stay visible, and Copy draft preserves original Markdown, range, and base revision.
+  assert.equal(await page.locator('#markdown-visual').isVisible(), true);
+  assert.ok((await prose.innerText()).includes(marker));
+  assert.equal(await page.getByRole('button', { name: 'Copy draft', exact: true }).isVisible(), true);
+  assert.equal(await page.getByRole('button', { name: 'Open Source', exact: true }).isVisible(), true);
+  assert.equal(await page.getByRole('button', { name: 'Load current text', exact: true }).isVisible(), true);
+
+  await page.getByRole('button', { name: 'Copy draft', exact: true }).click();
+  await page.getByText('Draft copied to clipboard.', { exact: true }).waitFor();
+  const copied = JSON.parse(copiedPayloads.at(-1));
+  assert.equal(copied.session, session);
+  assert.equal(copied.revision, 3, 'recovery payload must preserve original base revision');
+  assert.equal(copied.markdown, originalSource, 'recovery payload must preserve original matching Markdown');
+  assert.equal(copied.attemptedBlock.start, initialAttempt.start);
+  assert.equal(copied.attemptedBlock.end, initialAttempt.end);
+  assert.equal(copied.markdown.slice(copied.attemptedBlock.start, copied.attemptedBlock.end), copied.attemptedBlock.source);
+  assert.match(JSON.stringify(copied.attemptedBlock.visualBlock), new RegExp(marker));
+
+  // Selecting/editing an unrelated Visual block must NOT switch blocks or discard the unresolved attempt.
+  const draftMessagesBefore = posted.filter((m) => m.type === 'editorDraft').length;
+  const discardBefore = posted.filter((m) => m.type === 'editorDiscardDraft').length;
+  await page.locator('#markdown-visual .visual-block p', { hasText: 'Unrelated intro paragraph' }).click();
+  await page.waitForTimeout(80);
+  assert.ok((await prose.innerText()).includes(marker), 'unrelated block click must keep attempted cell active');
+  assert.equal(posted.filter((m) => m.type === 'editorDraft').length, draftMessagesBefore);
+  assert.equal(posted.filter((m) => m.type === 'editorDiscardDraft').length, discardBefore);
+  assert.ok(hostDraft?.attempt?.includes(marker), 'host recovery must remain intact');
+
+  // An external revision exceeding the Visual budget must NOT auto-fallback or hide unresolved recovery controls.
+  const editSourceBefore = posted.filter((m) => m.type === 'editSource').length;
+  source = Array.from({ length: 530 }, (_, i) => `Over budget block ${i}`).join('\n\n');
+  revision = 5;
+  await push(state());
+  await page.waitForTimeout(80);
+  assert.equal(await page.locator('#markdown-visual').isVisible(), true, 'Visual pane must not auto-hide unresolved attempt');
+  assert.equal(posted.filter((m) => m.type === 'editSource').length, editSourceBefore, 'must not trigger automatic Source fallback');
+  assert.equal(await page.getByRole('button', { name: 'Copy draft', exact: true }).isVisible(), true);
+  await page.getByRole('button', { name: 'Copy draft', exact: true }).click();
+  const copiedAfterOverBudget = JSON.parse(copiedPayloads.at(-1));
+  assert.equal(copiedAfterOverBudget.revision, 3);
+  assert.equal(copiedAfterOverBudget.markdown, originalSource);
+  assert.match(JSON.stringify(copiedAfterOverBudget.attemptedBlock.visualBlock), new RegExp(marker));
+
+  // Restore newer native doc within Visual budget, explicitly discard via Load current text, and verify ordinary editing resumes cleanly.
+  source = newerNative;
+  revision = 6;
+  await push(state());
+  await page.getByRole('button', { name: 'Load current text', exact: true }).click();
+  assert.equal(posted.filter((m) => m.type === 'editorDiscardDraft').length, discardBefore + 1);
+  assert.equal(hostDraft, null);
+  await page.locator('#markdown-visual .visual-block p', { hasText: 'Inserted before table' }).click();
+  await prose.waitFor();
+  await prose.press('End');
+  await page.keyboard.insertText(' edited');
+  await page.waitForFunction(() => document.querySelector('.ProseMirror')?.innerText.includes('Inserted before table edited'));
+  assert.match(source, /^Inserted before table edited\n\n/);
+  assert.deepEqual(errors, []);
+});
