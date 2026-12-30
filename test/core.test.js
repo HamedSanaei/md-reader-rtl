@@ -12,6 +12,9 @@ const { shell } = require('../src/shell');
 const {
   MAX_DIRECTIVE_LENGTH, buildMermaidConfig, diagramSourceError, isDiagramImage, parseDiagramSource,
 } = require('../src/diagram-policy');
+const {
+  MAX_VISUAL_LENGTH, MAX_VISUAL_RECOVERY, buildRecoveryPayload, validEditorMessage,
+} = require('../src/editing');
 
 test('link classification only admits explicit web/email, fragments, and relative files', () => {
   for (const href of ['https://example.org/', 'http://example.org/', 'mailto:docs@example.org']) {
@@ -215,4 +218,26 @@ test('Mermaid directive parser fails closed on malformed, duplicate, oversized, 
     assert.equal(diagramSourceError(input), result.error, label);
   }
   assert.equal(({}).polluted, undefined, 'Object.prototype must never be polluted');
+});
+
+test('recovery payload builder preserves session, revision, markdown draft, and attempted block while message bounds hold', () => {
+  const session = '2cbabc58-fa8f-444d-a8fc-f290695476f9';
+  assert.equal(buildRecoveryPayload({ session, revision: 3, markdown: '# Draft\n' }), '# Draft\n');
+  const attempt = JSON.stringify({ start: 10, end: 24, source: '| a | b |', visualBlock: { type: 'doc', content: [] } });
+  const combined = JSON.parse(buildRecoveryPayload({ session, revision: 3, markdown: '# Ack\n\nPending', attempt }));
+  assert.equal(combined.session, session);
+  assert.equal(combined.revision, 3);
+  assert.equal(combined.markdown, '# Ack\n\nPending');
+  assert.deepEqual(combined.attemptedBlock, { start: 10, end: 24, source: '| a | b |', visualBlock: { type: 'doc', content: [] } });
+
+  assert.equal(validEditorMessage({ type: 'editorCopyDraft', session, request: 1, value: 'ok' }), true);
+  assert.equal(validEditorMessage({ type: 'editorCopyDraft', session, request: 0, value: 'ok' }), false);
+  assert.equal(validEditorMessage({
+    type: 'editorDraft', session, revision: 1, sequence: 1,
+    value: 'a'.repeat(MAX_VISUAL_LENGTH), attempt: 'b'.repeat(MAX_VISUAL_RECOVERY),
+  }), true);
+  assert.equal(validEditorMessage({
+    type: 'editorDraft', session, revision: 1, sequence: 1,
+    value: 'ok', attempt: 'b'.repeat(MAX_VISUAL_RECOVERY + 1),
+  }), false);
 });

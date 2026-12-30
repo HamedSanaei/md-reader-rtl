@@ -50,10 +50,11 @@ function localization(preference, hostLocale) {
   if (!interfaces.has(requested)) {
     const translation = catalog(requested);
     const english = catalog('en');
-    const complete = Object.keys(english).every((key) => typeof translation[key] === 'string' && translation[key].trim());
+    const required = Object.keys(english).filter((key) => !key.startsWith('editor') || key === 'editorTheme');
+    const complete = required.every((key) => typeof translation[key] === 'string' && translation[key].trim());
     const locale = complete ? requested : 'en';
     const dir = languages[locale].dir;
-    const messages = complete ? translation : english;
+    const messages = complete ? Object.freeze({ ...english, ...translation }) : english;
     const t = (key) => messages[key] ?? key;
     interfaces.set(requested, Object.freeze({ locale, dir, messages, t }));
   }

@@ -28,6 +28,123 @@ async function launchPackaged(args, userDataDir) {
   return { app, page, launchStart: t0 };
 }
 
+test('packaged editor previews drafts, guards navigation, and protects an external write', { timeout: 65_000 }, async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-edit-e2e-'));
+  const file = path.join(tmp, 'start.md');
+  const other = path.join(tmp, 'other.md');
+  const copy = path.join(tmp, 'copy.md');
+  const collision = path.join(tmp, 'already-created.md');
+  const original = '\uFEFF# Original\r\n\r\n[Next](other.md)\r\n';
+  fs.writeFileSync(file, original);
+  fs.writeFileSync(other, '# Other\n\n[Copy](copy.md)\n');
+  let app;
+  try {
+    const launched = await launchPackaged([file], path.join(tmp, 'profile'));
+    app = launched.app;
+    const { page } = launched;
+    await page.locator('#content h1').waitFor();
+    await app.evaluate(({ dialog }, destination) => {
+      globalThis.editorPromptCount = 0;
+      globalThis.editorPromptAnswer = 2;
+      dialog.showMessageBox = async () => {
+        globalThis.editorPromptCount++;
+        return { response: globalThis.editorPromptAnswer };
+      };
+      globalThis.editorSaveDestination = destination;
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: globalThis.editorSaveDestination });
+    }, collision);
+    await page.locator('#edit').click();
+    const editor = page.locator('#markdown-source');
+    await editor.waitFor();
+    await editor.fill('# Draft\n\n[Next](other.md)\n');
+    await page.getByRole('button', { name: 'Live preview', exact: true }).click();
+    await page.locator('#content h1', { hasText: 'Draft' }).waitFor();
+    assert.equal(fs.readFileSync(file, 'utf8'), original);
+    await page.locator('#content a', { hasText: 'Next' }).click();
+    await app.evaluate(async () => {
+      for (let i = 0; i < 100 && globalThis.editorPromptCount === 0; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      if (globalThis.editorPromptCount !== 1) throw new Error('Missing dirty-navigation prompt');
+    });
+    await page.locator('#editor-pane:not([inert])').waitFor();
+    assert.match(await editor.inputValue(), /Draft/);
+    await editor.press('Control+s');
+    await page.getByText('Markdown saved.', { exact: true }).waitFor();
+    assert.equal(fs.readFileSync(file, 'utf8'), original.replace('Original', 'Draft'));
+
+    await editor.fill('# Unsaved\n\n[Next](other.md)\n');
+    await page.locator('#content h1', { hasText: 'Unsaved' }).waitFor();
+    fs.writeFileSync(file, '# External\n');
+    await page.getByText('The file changed on disk. Save a copy to keep your draft.', { exact: true }).waitFor();
+    fs.writeFileSync(collision, 'another process created this file');
+    await page.getByRole('button', { name: 'Save As', exact: true }).click();
+    await page.getByText('That file already exists. Choose a new filename to save the draft.', { exact: true }).waitFor();
+    assert.match(await editor.inputValue(), /Unsaved/);
+    assert.equal(fs.readFileSync(collision, 'utf8'), 'another process created this file');
+    await app.evaluate((_electron, destination) => { globalThis.editorSaveDestination = destination; }, copy);
+    await page.getByRole('button', { name: 'Save As', exact: true }).click();
+    await page.locator('#content h1', { hasText: 'Unsaved' }).waitFor();
+    await page.waitForFunction(() => document.querySelector('#editor-pane').hidden);
+    assert.equal(fs.readFileSync(file, 'utf8'), '# External\n');
+    assert.equal(fs.readFileSync(copy, 'utf8'), original.replace('Original', 'Unsaved'));
+
+    for (const [answer, title] of [[0, 'Saved before navigation'], [1, 'Discarded before navigation']]) {
+      await app.evaluate((_electron, response) => { globalThis.editorPromptAnswer = response; }, answer);
+      await page.locator('#edit').click();
+      await editor.fill(`# ${title}\n\n[Next](other.md)\n`);
+      await page.getByRole('button', { name: 'Live preview', exact: true }).click();
+      await page.locator('#content h1', { hasText: title }).waitFor();
+      await page.locator('#content a', { hasText: 'Next' }).click();
+      await page.locator('#content h1', { hasText: 'Other' }).waitFor();
+      assert.equal(fs.readFileSync(copy, 'utf8'), original.replace('Original', 'Saved before navigation'));
+      await page.locator('#content a', { hasText: 'Copy' }).click();
+      await page.locator('#content h1', { hasText: 'Saved before navigation' }).waitFor();
+    }
+  } finally {
+    await app?.evaluate(() => { globalThis.editorPromptAnswer = 1; }).catch(() => {});
+    await app?.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('same-document refresh keeps the draft when its approved directory is redirected', { timeout: 35_000 }, async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-refresh-e2e-'));
+  const original = path.join(tmp, 'original');
+  const moved = path.join(tmp, 'moved');
+  const other = path.join(tmp, 'other');
+  const file = path.join(original, 'doc.md');
+  fs.mkdirSync(original);
+  fs.mkdirSync(other);
+  fs.writeFileSync(file, '# Approved\n');
+  fs.writeFileSync(path.join(other, 'doc.md'), '# Redirected\n');
+  let app;
+  try {
+    const launched = await launchPackaged([file], path.join(tmp, 'profile'));
+    app = launched.app;
+    const { page } = launched;
+    await page.locator('#content h1', { hasText: 'Approved' }).waitFor();
+    await app.evaluate(({ dialog }) => {
+      dialog.showMessageBox = async () => ({ response: 1 });
+    });
+    await page.locator('#edit').click();
+    await page.locator('#markdown-source').fill('# Retained draft\n');
+    await page.getByRole('button', { name: 'Live preview', exact: true }).click();
+    await page.locator('#content h1', { hasText: 'Retained draft' }).waitFor();
+    fs.renameSync(original, moved);
+    fs.symlinkSync(other, original, process.platform === 'win32' ? 'junction' : 'dir');
+    await page.evaluate(() => window.MdReaderHost.postMessage({ type: 'ready' }));
+    await page.getByRole('button', { name: 'Right-to-left text direction' }).click();
+    await page.getByText('The file changed on disk. Save a copy to keep your draft.', { exact: true }).waitFor({ timeout: 3500 });
+    assert.match(await page.locator('#markdown-source').inputValue(), /Retained draft/);
+    assert.equal(await page.locator('#content h1').textContent(), 'Retained draft');
+    assert.equal(fs.readFileSync(path.join(other, 'doc.md'), 'utf8'), '# Redirected\n');
+  } finally {
+    await app?.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('packaged Windows app launches empty state, enforces strict security sandbox, and renders full bilingual Markdown offline', { timeout: 120_000 }, async (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-desktop-e2e-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -701,6 +818,144 @@ test('packaged desktop replaces file sessions and exports generated labels in th
     assert.equal(print.scripts, 0);
   } finally {
     await app.close();
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
+test('packaged Visual fallback preserves recovery on copy failure, bounds oversized pastes, and recovers lost Save As ack', { timeout: 65_000 }, async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-desktop-recovery-'));
+  const docFile = path.join(tmp, 'fallback.md');
+  const collision = path.join(tmp, 'existing.md');
+  const initial = '# Desktop fallback\n\nSeed paragraph\n\n| A | B |\n| --- | --- |\n| one | two |\n';
+  fs.writeFileSync(docFile, initial, 'utf8');
+  fs.writeFileSync(collision, 'already exists', 'utf8');
+  let app;
+  try {
+    const launched = await launchPackaged([docFile], path.join(tmp, 'profile'));
+    app = launched.app;
+    const { page } = launched;
+    await page.locator('#content h1', { hasText: 'Desktop fallback' }).waitFor();
+
+    const pasteInto = (locator, text) => locator.evaluate((element, value) => {
+      const data = new DataTransfer();
+      data.setData('text/plain', value);
+      element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    }, text);
+
+    await page.locator('#visual-mode').click();
+    await page.locator('#markdown-visual .visual-block td').first().click();
+    const prose = page.locator('.ProseMirror');
+    await prose.locator('table').waitFor();
+    await pasteInto(prose, 'line1\nline2');
+    await page.getByRole('button', { name: 'Copy draft', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Open Source', exact: true }).waitFor();
+
+    // Clipboard failure shows error and preserves draft + attempt without discarding.
+    await app.evaluate(({ clipboard }) => {
+      globalThis.__origWriteText = clipboard.writeText.bind(clipboard);
+      clipboard.writeText = () => { throw new Error('Simulated clipboard error'); };
+    });
+    await page.getByRole('button', { name: 'Copy draft', exact: true }).click();
+    await page.getByText(/Could not copy draft to clipboard/i).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Copy draft', exact: true }).isVisible(), true);
+    assert.equal(await page.getByRole('button', { name: 'Load current text', exact: true }).isVisible(), true);
+
+    // Restored clipboard copies full recovery payload non-destructively.
+    await app.evaluate(({ clipboard }) => {
+      clipboard.writeText = globalThis.__origWriteText;
+    });
+    await page.getByRole('button', { name: 'Copy draft', exact: true }).click();
+    await page.getByText('Draft copied to clipboard.', { exact: true }).waitFor();
+    const copied = JSON.parse(await app.evaluate(({ clipboard }) => clipboard.readText()));
+    assert.match(copied.markdown, /Desktop fallback/);
+    assert.match(JSON.stringify(copied.attemptedBlock.visualBlock), /line2/);
+
+    // External disk edit while attempt is unresolved must preserve the original attempt/Markdown and block unrelated edits.
+    const externalDiskText = 'External prefix before table\n\n' + initial;
+    fs.writeFileSync(docFile, externalDiskText, 'utf8');
+    await page.locator('#editor-pane .editor-status').first().getByText(/changed in another editor/i).waitFor({ timeout: 5000 });
+    await page.locator('#markdown-visual .visual-block p', { hasText: 'Seed paragraph' }).click();
+    await page.waitForTimeout(80);
+    await page.getByRole('button', { name: 'Copy draft', exact: true }).click();
+    await page.getByText('Draft copied to clipboard.', { exact: true }).waitFor();
+    const copiedAfterDisk = JSON.parse(await app.evaluate(({ clipboard }) => clipboard.readText()));
+    assert.equal(copiedAfterDisk.markdown, initial);
+    assert.match(JSON.stringify(copiedAfterDisk.attemptedBlock.visualBlock), /line2/);
+
+    // Open Source switches to Raw non-destructively (showing original draft and retaining attempt for Copy until Load current text).
+    await page.getByRole('button', { name: 'Open Source', exact: true }).click();
+    const raw = page.locator('#markdown-source');
+    await raw.waitFor();
+    assert.equal(await raw.inputValue(), initial);
+    assert.equal(await page.getByRole('button', { name: 'Copy draft', exact: true }).isVisible(), true);
+    await page.getByRole('button', { name: 'Load current text', exact: true }).click();
+    await page.getByRole('button', { name: 'Copy draft', exact: true }).waitFor({ state: 'hidden' });
+    assert.equal(await raw.inputValue(), externalDiskText);
+
+    // Visual repeated 120 KiB pastes stop at the recovery cap and Undo returns cleanly.
+    await page.locator('#visual-mode').click();
+    await page.locator('#markdown-visual .visual-block p', { hasText: 'Seed paragraph' }).click();
+    await prose.waitFor();
+    let admitted = 0;
+    for (let i = 1; i <= 5; i++) {
+      const marker = `DESK_${i}_`;
+      const before = await prose.innerText();
+      await pasteInto(prose, marker + 'd'.repeat(120 * 1024 - marker.length));
+      await page.waitForTimeout(50);
+      const after = await prose.innerText();
+      if (after !== before) admitted++;
+      else break;
+    }
+    assert.ok(admitted >= 3 && admitted <= 4, `expected 3-4 admitted chunks, got ${admitted}`);
+    await page.locator('#reader-status').getByText(/exceeds the Visual recovery limit/i).waitFor();
+    for (let i = 0; i < admitted; i++) await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('.ProseMirror')?.innerText === 'Seed paragraph');
+
+    // Save As while native dialog stays open across 5s sync + dropped final editorSaveResult -> Retry synchronization recovers with zero duplicate dialog.
+    await page.locator('#edit').click();
+    await raw.waitFor();
+    await raw.fill('# Desktop fallback\n\nUpdated for Save As sync\n');
+    await page.locator('#editor-pane[aria-busy="false"]').waitFor();
+    await app.evaluate(({ BrowserWindow, dialog }, target) => {
+      globalThis.__saveAsDialogs = 0;
+      globalThis.__releaseSaveAsDialog = null;
+      const win = BrowserWindow.getAllWindows()[0];
+      const origSend = win.webContents.send.bind(win.webContents);
+      globalThis.__dropNextSaveResult = true;
+      win.webContents.send = (channel, payload, ...rest) => {
+        if (channel === 'md-reader:message' && payload?.type === 'editorSaveResult' && globalThis.__dropNextSaveResult) {
+          globalThis.__dropNextSaveResult = false;
+          return;
+        }
+        return origSend(channel, payload, ...rest);
+      };
+      dialog.showSaveDialog = () => {
+        globalThis.__saveAsDialogs++;
+        return new Promise((resolve) => {
+          globalThis.__releaseSaveAsDialog = () => resolve({ canceled: false, filePath: target });
+        });
+      };
+    }, collision);
+
+    await page.getByRole('button', { name: 'Save As', exact: true }).click();
+    const retryBtn = page.getByRole('button', { name: 'Retry synchronization', exact: true });
+    await retryBtn.waitFor({ timeout: 9000 });
+    assert.equal(await app.evaluate(() => globalThis.__saveAsDialogs), 1, 'pending Save As must not reopen dialog on sync');
+    assert.equal(await page.locator('#editor-pane').getAttribute('aria-busy'), 'true');
+
+    // Release dialog (fails with EEXIST -> 'exists'), original editorSaveResult is dropped -> Retry recovers without reopening dialog.
+    await app.evaluate(() => globalThis.__releaseSaveAsDialog());
+    await page.waitForTimeout(200);
+    assert.equal(await retryBtn.isVisible(), true);
+    await retryBtn.click();
+    await page.getByText('That file already exists. Choose a new filename to save the draft.', { exact: true }).waitFor({ timeout: 5000 });
+    await retryBtn.waitFor({ state: 'hidden' });
+    assert.equal(await app.evaluate(() => globalThis.__saveAsDialogs), 1, 'Retry synchronization must never duplicate Save As');
+    assert.equal(await page.locator('#editor-pane').getAttribute('aria-busy'), 'false');
+    assert.match(await raw.inputValue(), /Updated for Save As sync/);
+  } finally {
+    await app?.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1 }); }).catch(() => {});
+    await app?.close();
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
 });

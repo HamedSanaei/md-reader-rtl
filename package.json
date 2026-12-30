@@ -243,7 +243,7 @@
     "test:render": "node test/render.test.js",
     "package": "npm run build && vsce package --no-dependencies --out release/md-reader-rtl-hs.vsix",
     "test": "npm run test:render && npm run test:core",
-    "test:core": "node --test test/core.test.js test/navigation.test.js test/release-assets.test.js test/startup.test.js test/reader-preferences.test.js test/file-navigation.test.js",
+    "test:core": "node --test test/core.test.js test/navigation.test.js test/release-assets.test.js test/startup.test.js test/reader-preferences.test.js test/file-navigation.test.js test/visual-markdown.test.js",
     "test:webview": "node --test test/*.browser.test.js",
     "test:integration": "node scripts/run-integration.js",
     "test:vsix": "node scripts/check-vsix.js",
@@ -256,7 +256,15 @@
     "markdown-it": "^15.0.3",
     "markdown-it-footnote": "^4.0.0",
     "markdown-it-task-lists": "^2.1.1",
-    "mermaid": "^12.4.0"
+    "mermaid": "^12.4.0",
+    "prosemirror-commands": "1.7.3",
+    "prosemirror-history": "1.5.0",
+    "prosemirror-keymap": "1.2.3",
+    "prosemirror-model": "1.26.0",
+    "prosemirror-schema-list": "1.6.1",
+    "prosemirror-state": "1.4.4",
+    "prosemirror-tables": "1.8.5",
+    "prosemirror-view": "1.46.0"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",

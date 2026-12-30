@@ -100,7 +100,7 @@ async function build() {
     }),
     esbuild.build({
       ...common,
-      entryPoints: ['media/diagrams.js'],
+      entryPoints: ['media/diagrams.js', 'media/editor.js'],
       outdir: 'dist',
       platform: 'browser',
       format: 'esm',

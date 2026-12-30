@@ -14,6 +14,8 @@ const VIEW_TYPE = 'mdReaderRtl.viewer';
 const RENDER_DELAY_MS = 150;
 const MARKDOWN_FILE = /\.(md|markdown)$/i;
 const sourceUris = new Set(); // Selected text tabs stay text until that tab closes.
+const MAX_RECOVERY_SESSIONS = 24;
+const MAX_DOCUMENT_SESSIONS = 4;
 let renderer;
 
 function loadRenderer() {
@@ -46,12 +48,15 @@ class Provider {
     this.pendingAnchors = new Map();
     this.lastRender = null;
     this.fileSessions = new Map();
+    this.editingDocuments = new Set();
+    this.visualSessions = new Map();
     context.subscriptions.push(this.printFiles);
     const groupsChanged = vscode.window.tabGroups.onDidChangeTabGroups?.(() => this.pruneFileSessions());
     if (groupsChanged) context.subscriptions.push(groupsChanged);
     context.subscriptions.push({ dispose: () => {
       for (const session of this.fileSessions.values()) session.dispose();
       this.fileSessions.clear();
+      this.visualSessions.clear();
     } });
   }
 
@@ -105,7 +110,7 @@ class Provider {
     if (!group || !root || document.uri.scheme !== 'file') return null;
     let session = this.fileSessions.get(group);
     if (!create && !session) return null;
-    const { FileNavigation, canonicalRoot, readLinkSource, MAX_LINK_SOURCE } = require('./file-navigation');
+    const { FileNavigation, canonicalRoot, readLinkSource, boundedLinkSource } = require('./file-navigation');
     const folder = canonicalRoot(root.fsPath);
     if (!folder) return null;
     let file;
@@ -123,13 +128,7 @@ class Provider {
       let sequence = 0;
       session = new FileNavigation(folder, (target) => {
         const open = openDocument(target);
-        if (!open) return readLinkSource(target);
-        const text = open.getText();
-        const bytes = Buffer.from(text.slice(0, MAX_LINK_SOURCE), 'utf8');
-        return {
-          text: bytes.subarray(0, MAX_LINK_SOURCE).toString('utf8'),
-          truncated: text.length > MAX_LINK_SOURCE || bytes.length > MAX_LINK_SOURCE,
-        };
+        return open ? boundedLinkSource(open.getText()) : readLinkSource(target);
       }, (text) => loadRenderer().markdownLinks(text),
       vscode.workspace.getWorkspaceFolder(document.uri) ? () => folder : path.dirname,
       (target) => {
@@ -237,6 +236,91 @@ class Provider {
     let timer;
     let cache;
     let lastSettings;
+    let editorSession;
+    let lastAck;
+    let lastSaveResult;
+    let activeEditRequest = null;
+    let activeSaveRequest = null;
+    let saving = false;
+    const editorAvailable = document.uri.scheme === 'file' && MARKDOWN_FILE.test(document.uri.fsPath);
+    const tellEditor = (data) => {
+      if (!item.disposed) {
+        // A closed or hidden webview may not receive any reply. Snapshots live in the host.
+        void Promise.resolve(webview.postMessage(data)).catch(() => {});
+      }
+    };
+    const recoverable = () => [...this.visualSessions.values()].find((session) =>
+      session.key === key && !session.owner && !session.applying && session.draft);
+    const showRecovery = () => tellEditor({ type: 'editorRecovery', session: recoverable()?.id });
+    const publishRecovery = () => {
+      for (const view of this.panels) if (view.key === key && view.ready) view.showRecovery();
+    };
+    const releaseSession = () => {
+      if (!editorSession) return;
+      editorSession.owner = null;
+      if (!editorSession.draft && !editorSession.applying) this.visualSessions.delete(editorSession.id);
+      editorSession = lastAck = lastSaveResult = null;
+      activeEditRequest = activeSaveRequest = null;
+      publishRecovery();
+    };
+    const reportEditor = (name) => tellEditor({
+      type: 'status', value: this.hostMessage(this.settings(document), name),
+    });
+    const editorState = (extra = {}) => {
+      if (!editorSession || item.disposed) return;
+      const { normalizeSource } = require('./editing');
+      const source = normalizeSource(document.getText());
+      if (editorSession.draft?.value === source && !editorSession.draft.attempt && !editorSession.applying) editorSession.draft = null;
+      tellEditor({
+        type: 'editorState', session: editorSession.id, revision: document.version,
+        source, dirty: document.isDirty, ...extra,
+      });
+    };
+    const acknowledge = (message, accepted) => {
+      lastAck = { session: message.session, request: message.request, accepted };
+      editorState({ request: message.request, accepted });
+    };
+    const applyEditorChange = async (message) => {
+      const session = editorSession;
+      if (!session || message.session !== session.id) return;
+      const { applicableChange, applyChange, normalizeSource, physicalOffset } = require('./editing');
+      const raw = document.getText();
+      const source = normalizeSource(raw);
+      if (message.revision !== document.version || message.sequence !== session.sequence ||
+          !session.draft || session.draft.attempt || !applicableChange(source, message.change) ||
+          this.editingDocuments.has(key)) {
+        acknowledge(message, false);
+        return;
+      }
+      const change = message.change;
+      const proposed = applyChange(source, change);
+      if (session.draft.value !== proposed) { acknowledge(message, false); return; }
+      const edit = new vscode.WorkspaceEdit();
+      edit.replace(document.uri, new vscode.Range(
+        document.positionAt(physicalOffset(raw, change.start)),
+        document.positionAt(physicalOffset(raw, change.end)),
+      ), change.text);
+      let accepted = false;
+      this.editingDocuments.add(key);
+      session.applying = true;
+      activeEditRequest = message.request;
+      try {
+        accepted = await vscode.workspace.applyEdit(edit) &&
+          normalizeSource(document.getText()) === proposed;
+      } catch {
+        accepted = false;
+      } finally {
+        this.editingDocuments.delete(key);
+        session.applying = false;
+        if (activeEditRequest === message.request) activeEditRequest = null;
+        if (accepted && session.draft?.value === proposed && !session.draft.attempt) session.draft = null;
+        if (editorSession === session) acknowledge(message, accepted);
+        else if (!session.draft) this.visualSessions.delete(session.id);
+        for (const view of this.panels) if (view !== item && view.key === key) view.editorState();
+        publishRecovery();
+      }
+    };
+    const editorBusy = () => Boolean(editorSession?.draft || this.editingDocuments.has(key));
     let allowedLinks = new Set();
     const update = (refresh = false) => {
       if (!ready || item.disposed) return;
@@ -253,7 +337,7 @@ class Provider {
         this.lastRender = { uri: key, ...rendered, settings };
         webview.postMessage({
           type: 'render', html: rendered.html, dir: rendered.dir, headings: rendered.headings,
-          revision: document.version, fileContext, refreshFiles, ...settings,
+          revision: document.version, editorAvailable, fileContext, refreshFiles, ...settings,
         });
       }
       lastSettings = settings;
@@ -261,7 +345,7 @@ class Provider {
     };
 
     const item = {
-      key, panel, get ready() { return ready; }, update,
+      key, panel, get ready() { return ready; }, update, editorState, showRecovery,
       files: null,
       reconcile: (create = false) => {
         item.files = this.fileNavigation(document, panel, root, create);
@@ -276,7 +360,9 @@ class Provider {
     };
     this.panels.add(item);
     const changes = vscode.workspace.onDidChangeTextDocument((event) => {
-      if (event.document.uri.toString() !== key || !event.contentChanges.length) return;
+      if (event.document.uri.toString() !== key) return;
+      if (!this.editingDocuments.has(key)) editorState();
+      if (!event.contentChanges.length) return;
       clearTimeout(timer);
       timer = setTimeout(() => update('linked'), RENDER_DELAY_MS);
     });
@@ -285,7 +371,11 @@ class Provider {
     });
     const viewChanges = panel.onDidChangeViewState(() => {
       this.pruneFileSessions();
-      if (panel.active) update(true);
+      if (panel.active) {
+        update(true);
+        editorState(lastAck && lastAck.session === editorSession?.id ? { request: lastAck.request, accepted: lastAck.accepted } : {});
+        showRecovery();
+      }
       else item.files = null;
     });
     panel.onDidDispose(() => {
@@ -295,6 +385,7 @@ class Provider {
       changes.dispose();
       settingsChanges.dispose();
       this.panels.delete(item);
+      releaseSession();
       this.pruneFileSessions();
     });
 
@@ -304,15 +395,21 @@ class Provider {
       try {
         switch (message.type) {
           case 'ready':
+            if (ready) releaseSession();
             ready = true;
             cache = undefined;
             update();
+            showRecovery();
             break;
           case 'setPreferences':
             await this.setPreferences(config, message.value);
             update();
             break;
           case 'fileTree':
+            if (['open', 'back', 'forward'].includes(message.action) && editorBusy()) {
+              reportEditor('editorPending');
+              break;
+            }
             await this.handleFileTree(item, message);
             break;
           case 'setMode':
@@ -328,13 +425,130 @@ class Provider {
             update();
             break;
           case 'link':
+            if (editorBusy()) { reportEditor('editorPending'); break; }
             if (allowedLinks.has(message.href)) await this.openLink(resolve, message.href, panel, document, root);
             break;
           case 'editSource':
+            if (this.editingDocuments.has(key) || saving) { reportEditor('editorPending'); break; }
             await editSource(document.uri);
             break;
+          case 'editorMode':
+            if (editorAvailable && message.value === 'visual') {
+              const { MAX_VISUAL_LENGTH } = require('./editing');
+              const source = document.getText();
+              if (source.length > MAX_VISUAL_LENGTH) {
+                reportEditor('editorVisualBudget');
+                await editSource(document.uri);
+                break;
+              }
+              if (source.includes('\0')) { reportEditor('editorUnavailable'); break; }
+              if (!editorSession) {
+                const siblings = [...this.visualSessions.values()].filter((entry) => entry.key === key).length;
+                if (this.visualSessions.size >= MAX_RECOVERY_SESSIONS || siblings >= MAX_DOCUMENT_SESSIONS) {
+                  reportEditor('editorRecoveryFull');
+                  break;
+                }
+                editorSession = { id: crypto.randomUUID(), key, owner: panel, sequence: 0, draft: null, applying: false };
+                this.visualSessions.set(editorSession.id, editorSession);
+              }
+              editorState({ mode: 'visual' });
+            } else if (editorSession && message.value === 'reader' && !editorBusy()) {
+              editorState({ mode: 'reader' });
+            }
+            break;
+          case 'editorDraft':
+            if (editorSession?.id === message.session && message.sequence > editorSession.sequence) {
+              editorSession.sequence = message.sequence;
+              const { normalizeSource } = require('./editing');
+              editorSession.draft = !editorSession.applying && !message.attempt &&
+                message.value === normalizeSource(document.getText()) ? null :
+                { value: message.value, attempt: message.attempt, revision: message.revision };
+              tellEditor({
+                type: 'editorDraftReceipt', session: message.session, sequence: message.sequence,
+                retained: Boolean(editorSession.draft),
+              });
+            }
+            break;
+          case 'editorDiscardDraft':
+            if (editorSession?.id === message.session && !editorSession.applying) editorSession.draft = null;
+            break;
+          case 'editorRecover': {
+            const recovered = recoverable();
+            if (!recovered || recovered.id !== message.session) break;
+            const { buildRecoveryPayload } = require('./editing');
+            const { value, attempt, revision } = recovered.draft;
+            const content = buildRecoveryPayload({ session: recovered.id, revision, markdown: value, attempt });
+            if (message.action === 'copy') await vscode.env.clipboard.writeText(content);
+            else if (message.action === 'open') {
+              const buffer = await vscode.workspace.openTextDocument({ content, language: attempt ? 'json' : 'markdown' });
+              await vscode.window.showTextDocument(buffer, { viewColumn: vscode.ViewColumn.Beside, preview: false });
+            } else {
+              this.visualSessions.delete(recovered.id);
+              publishRecovery();
+            }
+            break;
+          }
+          case 'editorEdit':
+            await applyEditorChange(message);
+            break;
+          case 'editorSave': {
+            let result = 'stale';
+            if (editorSession?.id === message.session && document.version === message.revision && !editorBusy() && !saving) {
+              saving = true;
+              activeSaveRequest = message.request;
+              try {
+                const saved = await document.save();
+                result = saved || !document.isDirty ? 'saved' : 'failed';
+              } catch {
+                result = 'failed';
+              } finally {
+                saving = false;
+                if (activeSaveRequest === message.request) activeSaveRequest = null;
+              }
+            }
+            editorState();
+            lastSaveResult = { type: 'editorSaveResult', session: message.session, request: message.request, result };
+            tellEditor(lastSaveResult);
+            break;
+          }
+          case 'editorSync':
+            if (editorSession?.id !== message.session) {
+              tellEditor({ type: 'editorSyncStatus', session: message.session, state: 'stale' });
+              break;
+            }
+            if (message.editRequest) {
+              if (editorSession.applying && activeEditRequest === message.editRequest) {
+                tellEditor({ type: 'editorSyncStatus', session: message.session, editRequest: message.editRequest, state: 'pending' });
+              } else {
+                const matched = lastAck?.session === message.session && lastAck.request === message.editRequest;
+                editorState(matched ? { request: lastAck.request, accepted: lastAck.accepted } : { request: message.editRequest, accepted: false });
+              }
+            }
+            if (message.saveRequest) {
+              if (saving && activeSaveRequest === message.saveRequest) {
+                tellEditor({ type: 'editorSyncStatus', session: message.session, saveRequest: message.saveRequest, state: 'pending' });
+              } else {
+                const result = lastSaveResult?.session === message.session && lastSaveResult.request === message.saveRequest ?
+                  lastSaveResult.result : 'stale';
+                tellEditor({ type: 'editorSaveResult', session: message.session, request: message.saveRequest, result });
+              }
+            }
+            break;
+          case 'editorCopyDraft': {
+            let ok = false;
+            if (editorSession?.id === message.session) {
+              try {
+                await vscode.env.clipboard.writeText(message.value);
+                ok = true;
+              } catch {
+                ok = false;
+              }
+            }
+            tellEditor({ type: 'editorCopyResult', session: message.session, request: message.request, ok });
+            break;
+          }
           case 'print':
-            if (cache && message.revision === cache.version && cache.version === document.version && lastSettings) {
+            if (!editorBusy() && cache && message.revision === cache.version && cache.version === document.version && lastSettings) {
               await this.print(document, resolve, message.diagrams, lastSettings);
             } else {
               vscode.window.showInformationMessage(this.hostMessage(this.settings(document), 'changed'));
@@ -440,6 +654,7 @@ class Provider {
       js: asset('viewer.js'),
       navigation: asset('navigation.js'),
       diagrams: runtime('diagrams.js'),
+      editor: runtime('editor.js'),
       nonce,
       csp,
       ui: localization(settings.language, vscode.env?.language),

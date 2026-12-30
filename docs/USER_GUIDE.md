@@ -1,6 +1,15 @@
 # User guide
 
-Open Markdown in desktop VS Code (or the standalone Windows app) and choose **Md Reader RTL: Open in Viewer** when needed. Use **Auto**, **RTL**, or **LTR** to control prose direction. The setting is saved per document. **Edit Source** opens text beside the reader in VS Code, or opens the document in Windows Notepad in the standalone Windows app.
+Open Markdown in desktop VS Code (or the standalone Windows app) and choose **Md Reader RTL: Open in Viewer** when needed. Use **Auto**, **RTL**, or **LTR** to control prose direction. The setting is saved per document.
+
+## Edit Markdown
+
+- **Reader** opens by default. **Edit Source** in VS Code opens its native Markdown editor beside the live preview. VS Code manages saving, undo, autosave, recovery, and source differences.
+- In the Windows app, choose **Source** to edit Markdown in place. Turn on **Live preview** to see unsaved changes alongside it. Use **Save** (`Ctrl+S`) or **Save As** (`Ctrl+Shift+S`). Save As creates a new file. If its name is taken, choose a different name. **File → Edit in Notepad** is also available.
+- Choose **Visual** in either app and click a block to edit its formatted text. Use the toolbar for headings, emphasis, lists, links, local images, fenced code, and tables. Undo and Redo apply within the active Visual block. Document-wide undo is available in the VS Code source editor. **Add a block** appends content at the end.
+- Choose **Edit the source of this block** for Mermaid, math, frontmatter, footnotes, alerts, raw HTML, and other special syntax. If a Visual change cannot be represented faithfully, the preview keeps the accepted Markdown and the editor offers non-destructive **Copy draft**, **Open Source**, and explicit **Load current text** actions without prematurely discarding recovery. Visual enforces its 128 Ki UTF-16 code-unit, 8,192 line-start, and 512 block limits throughout the session (and bounds rejected-model recovery to 512 Ki UTF-16 code units); individual blocks over 32 Ki UTF-16 code units use Source, and over-budget explicit Source edits transition safely to Source with their full text.
+- When reopening a VS Code tab with a recovered Visual draft, open it in a separate untitled tab, copy it, or discard it. Recovery covers changes received by the extension host in the current session, and the editor indicates whether a snapshot is awaiting confirmation, retained, or failed. Restarting the host clears these snapshots. If an edit or save acknowledgement is delayed or lost, choose **Retry synchronization** to query the host without duplicating the edit or save. VS Code's native recovery still applies to accepted edits. New editing labels can fall back to English in preview languages.
+- If Windows reports that the file changed on disk, use **Save As** to keep the draft alongside the externally edited original. If another view changed the document while you typed, copy your draft before choosing **Load current text**. Windows prompts before closing an editor or navigating away from an unsaved draft.
 
 ## Standalone Windows app
 
@@ -53,7 +62,7 @@ Open **Settings** in the reader toolbar. Both hosts apply changes immediately an
 
 ## Print and save a PDF
 
-1. Finish any source edits and wait for the viewer to refresh.
+1. Finish editing and wait for the preview to refresh. If Print or Save PDF asks you to retry, wait for the preview of your latest accepted edit.
 2. In VS Code, choose **Print** to open a local HTML page in your default browser and pick your printer or **Save as PDF**. In the standalone Windows app, choose **Print** (`Ctrl+P`) or **Save PDF** (`Ctrl+Shift+P`).
 3. Print uses light paper colors, the current type size and direction, and the page size picked for export. Document prose uses Vazirmatn or Dastkhat for export. Source code uses the export monospace font, and Mermaid uses its own embeddable font. Table cells and long code lines wrap for pagination.
 

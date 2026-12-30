@@ -34,11 +34,12 @@ test('legacy typography persists, preset switching preserves custom choice and e
   assert.equal(validPreference('fontFamily', 'url(https://example.invalid)'), false);
 });
 
-test('every offered language has a complete catalog and preserves interpolation tokens', () => {
+test('locale catalogs preserve interpolation and editor labels have a localized or English value', () => {
   const english = localization('en').messages;
   for (const [locale, { dir }] of Object.entries(languages)) {
     const catalog = JSON.parse(fs.readFileSync(path.join(__dirname, '../src/locales', locale + '.json'), 'utf8'));
-    assert.deepEqual(Object.keys(catalog).sort(), Object.keys(english).sort(), locale);
+    const expected = Object.keys(english).filter((key) => !languages[locale].preview || !key.startsWith('editor') || key === 'editorTheme');
+    assert.deepEqual(Object.keys(catalog).sort(), expected.sort(), locale);
     for (const [key, value] of Object.entries(catalog)) {
       assert.equal(typeof value, 'string', locale + ' ' + key);
       assert.notEqual(value.trim(), '', locale + ' ' + key);
@@ -47,6 +48,7 @@ test('every offered language has a complete catalog and preserves interpolation 
     const native = require(locale === 'en' ? '../package.nls.json' : '../package.nls.' + locale.toLowerCase() + '.json');
     for (const [key, value] of Object.entries(native)) assert.equal(value, catalog[key], locale + ' ' + key);
     const ui = localization(locale);
+    assert.deepEqual(Object.keys(ui.messages).sort(), Object.keys(english).sort(), locale);
     assert.equal(ui.dir, dir);
     assert.ok(shell({ ui }).includes('<html lang="' + locale + '" dir="' + dir + '">'));
   }

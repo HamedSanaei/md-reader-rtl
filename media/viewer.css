@@ -192,6 +192,63 @@ button[aria-pressed="true"], button[aria-expanded="true"] {
 #search-prev, #search-next, #search-close, #outline-close { min-inline-size: 29px; padding: 0 4px; }
 
 #reader-layout { display: grid; grid-template-columns: fit-content(230px) minmax(0, 1fr); }
+#content, #editor-pane { grid-column: 2; }
+#reader-layout.editor-split { grid-template-columns: fit-content(230px) minmax(0, 1fr) minmax(0, 1fr); }
+.editor-split #content { grid-column: 3; grid-row: 1; }
+#editor-pane {
+  min-inline-size: 0;
+  inline-size: min(100%, var(--document-width, 990px));
+  margin-inline: auto;
+  padding: 14px clamp(10px, 3vw, 34px) 32px;
+}
+.editor-split #editor-pane { border-inline-end: 1px solid var(--line); }
+.editor-actions, .visual-formatting {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  align-items: center;
+  font: 13px/1.35 var(--vscode-font-family, system-ui), sans-serif;
+}
+.editor-status { margin-block: .6rem; color: var(--muted); font-size: .85em; }
+#editor-recovery, #reader-status:not(.screen-reader-only):not(:empty) {
+  margin: .45rem .75rem;
+  padding: .4rem .6rem;
+  border-inline-start: 3px solid var(--accent);
+}
+#editor-pane textarea {
+  display: block;
+  inline-size: 100%;
+  min-block-size: 12rem;
+  padding: .8rem;
+  resize: vertical;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  unicode-bidi: plaintext;
+}
+#editor-pane #markdown-source {
+  min-block-size: 65vh;
+  font-family: var(--code-font, monospace), Vazirmatn, monospace;
+}
+.visual-block { padding: .25rem .55rem; overflow-wrap: anywhere; border: 1px solid transparent; border-radius: 4px; }
+.visual-block:hover, .visual-block.selected { border-color: var(--line); }
+.visual-block :is(p, h1, h2, h3, h4, h5, h6, blockquote, ul, ol, pre, table) { margin-block: .4em; }
+.visual-block :is(pre, code) { font-family: var(--code-font, monospace), Vazirmatn, monospace; background: var(--surface); }
+.visual-block pre { white-space: pre-wrap; overflow: auto; }
+.visual-block blockquote { border-inline-start: 3px solid var(--line); padding-inline-start: 1em; }
+.visual-block [data-task] { list-style: none; }
+.visual-block [data-task] > p:first-child::before { content: "☐ "; }
+.visual-block [data-task="checked"] > p:first-child::before { content: "☑ "; }
+.visual-link { color: var(--accent); text-decoration: underline; }
+.visual-image { padding-inline: .3em; color: var(--muted); border: 1px solid var(--line); }
+.visual-block .ProseMirror { min-block-size: 1.8em; outline: none; white-space: pre-wrap; }
+.visual-block :is(td, th) { position: relative; border: 1px solid var(--line); padding: .25em .5em; min-inline-size: 2em; }
+.visual-block table { border-collapse: collapse; }
+.visual-block .selectedCell::after { content: ""; position: absolute; inset: 0; background: var(--accent); opacity: .16; pointer-events: none; }
+#markdown-visual dialog { color: var(--text); background: var(--bg); border: 1px solid var(--line); }
+#markdown-visual dialog label { display: block; margin-block: .5em; }
+#markdown-visual dialog input { display: block; color: var(--text); background: var(--surface); border: 1px solid var(--line); font: inherit; }
 
 #outline {
   align-self: start;
@@ -431,7 +488,7 @@ main#content .diagram-export {
 }
 
 @media (max-width: 760px) {
-  #reader-layout { display: block; }
+  #reader-layout, #reader-layout.editor-split { display: block; }
   #outline {
     position: fixed;
     inset-inline-start: 0;
@@ -453,7 +510,7 @@ main#content .diagram-export {
   @page { margin: 17mm 16mm; }
   :root { scroll-padding: 0; }
   body { background: white; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  #toolbar, #outline, #reader-settings, #empty-state, .copy-code, .diagram-export, .diagram-feedback, .diagram-warning, .copy-buffer, .screen-reader-only {
+  #toolbar, #outline, #reader-settings, #empty-state, #editor-pane, .copy-code, .diagram-export, .diagram-feedback, .diagram-warning, .copy-buffer, .screen-reader-only {
     display: none !important;
   }
   #reader-layout { display: block; }

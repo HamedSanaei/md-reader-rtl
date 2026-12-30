@@ -62,6 +62,9 @@ function validFileContext(message) {
 
 function validMessage(message) {
   if (!message || typeof message !== 'object' || Array.isArray(message)) return false;
+  if (['editorMode', 'editorEdit', 'editorSave', 'editorCopyDraft', 'editorDraft', 'editorDiscardDraft', 'editorRecover', 'editorSync'].includes(message.type)) {
+    return require('./editing').validEditorMessage(message);
+  }
   switch (message.type) {
     case 'ready':
     case 'editSource':

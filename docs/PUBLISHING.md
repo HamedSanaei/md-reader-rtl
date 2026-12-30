@@ -24,19 +24,21 @@
 
 The **Package release** workflow runs the full cross-platform CI matrix (`ci.yml`), builds and verifies the VSIX on Ubuntu, builds and smoke-tests the Windows NSIS x64 installer on Windows, and verifies the combined release directory with `scripts/desktop-release-assets.js verify-release` before publishing.
 
-A stable GitHub release (for example `0.3.0`) publishes exactly six verified assets before being marked Latest:
+A stable GitHub release (for example `0.3.0`) publishes exactly eight verified assets before being marked Latest:
 
 - `md-reader-rtl-hs-0.3.0.vsix` and `md-reader-rtl-hs-0.3.0.vsix.sha256`
 - `md-reader-rtl-hs-latest.vsix` and `md-reader-rtl-hs-latest.vsix.sha256` (byte-identical to the versioned VSIX)
 - `MdReaderRTL-0.3.0-win-x64-setup.exe` and `MdReaderRTL-0.3.0-win-x64-setup.exe.sha256`
+- `MdReaderRTL-latest-win-x64-setup.exe` and `MdReaderRTL-latest-win-x64-setup.exe.sha256` (byte-identical to the versioned installer, with the alias filename in its checksum)
 
 Stable direct links:
 
 - [Latest stable VSIX](https://github.com/HamedSanaei/md-reader-rtl/releases/latest/download/md-reader-rtl-hs-latest.vsix) and [its SHA-256 checksum](https://github.com/HamedSanaei/md-reader-rtl/releases/latest/download/md-reader-rtl-hs-latest.vsix.sha256)
+- [Latest Windows x64 installer](https://github.com/HamedSanaei/md-reader-rtl/releases/latest/download/MdReaderRTL-latest-win-x64-setup.exe) and [its SHA-256 checksum](https://github.com/HamedSanaei/md-reader-rtl/releases/latest/download/MdReaderRTL-latest-win-x64-setup.exe.sha256)
 - Versioned VSIX: `https://github.com/HamedSanaei/md-reader-rtl/releases/download/v<VERSION>/md-reader-rtl-hs-<VERSION>.vsix` (append `.sha256` for checksum)
 - Windows installer: `https://github.com/HamedSanaei/md-reader-rtl/releases/download/v<VERSION>/MdReaderRTL-<VERSION>-win-x64-setup.exe` (append `.sha256` for checksum)
 
-Pre-releases (for example `v1.0.0-rc.1`) omit `md-reader-rtl-hs-latest.vsix` and leave the previous stable Latest release untouched.
+Pre-releases (for example `v1.0.0-rc.1`) only carry versioned files and their checksums. The previous stable release continues to serve the latest aliases.
 
 ### Windows installer code signing
 

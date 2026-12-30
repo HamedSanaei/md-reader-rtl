@@ -29,6 +29,103 @@ const {
 const { decodeXmlEntities, verifyAppxManifest } = require('../scripts/check-appx');
 const { render } = require('../../src/render');
 const { shell } = require('../../src/shell');
+const { EditSession } = require('../lib/edit-session');
+const { applicableChange, applyChange, minimalChange } = require('../../src/editing');
+
+test('document sessions keep untouched UTF-8, mixed line endings and BOM across edits and save', (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-edit-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'mixed.md');
+  const original = '\uFEFF# متن\r\n\r\nروی\u200cخط 😀\n\n' + 'plain\rtext\n'.repeat(20_000);
+  fs.writeFileSync(file, original, { mode: 0o640 });
+  const session = new EditSession(file);
+  session.save();
+  assert.equal(fs.readFileSync(file, 'utf8'), original);
+  const next = session.text.replace('😀', '😃');
+  const change = minimalChange(session.text, next);
+  assert.equal(applicableChange(session.text, change), true);
+  assert.equal(applyChange(session.text, change), next);
+  assert.equal(session.edit(0, change), true);
+  assert.equal(session.edit(0, change), false);
+  assert.equal(session.dirty, true);
+  assert.equal(fs.readFileSync(file, 'utf8'), original);
+  session.save();
+  assert.equal(fs.readFileSync(file, 'utf8'), original.replace('😀', '😃'));
+  assert.equal(session.dirty, false);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o640);
+});
+
+test('Save As cannot overwrite a file created before or during the atomic create', (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-create-only-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const original = path.join(root, 'original.md');
+  const destination = path.join(root, 'copy.md');
+  fs.writeFileSync(original, 'original');
+  const session = new EditSession(original);
+  session.edit(0, { start: 0, end: 8, text: 'draft' });
+  fs.writeFileSync(destination, 'created before Save As checks');
+  assert.throws(() => session.saveAs(destination, () => false), { code: 'EEXIST' });
+  assert.equal(fs.readFileSync(destination, 'utf8'), 'created before Save As checks');
+  fs.unlinkSync(destination);
+  assert.throws(() => session.saveAs(destination, () => {
+    fs.writeFileSync(destination, 'created before linking');
+    return false;
+  }), { code: 'EEXIST' });
+  assert.equal(fs.readFileSync(destination, 'utf8'), 'created before linking');
+  assert.equal(session.dirty, true);
+  assert.equal(session.text, 'draft');
+});
+
+test('a clean edit session flags replacement at the same canonical path', (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-replaced-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'approved.md');
+  fs.writeFileSync(file, 'approved');
+  const session = new EditSession(file);
+  fs.renameSync(file, path.join(root, 'old.md'));
+  fs.writeFileSync(file, 'different identity');
+  assert.equal(session.refresh(), false);
+  assert.equal(session.conflict, true);
+  assert.equal(session.text, 'approved');
+});
+
+test('undoing a normalized change restores the removed original line ending and BOM', (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-undo-eol-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'mixed.md');
+  const original = '\uFEFFfirst\r\nsecond\nthird\rآخر🙂';
+  fs.writeFileSync(file, original);
+  const session = new EditSession(file);
+  assert.equal(session.edit(0, { start: 6, end: 13, text: '' }), true);
+  assert.equal(session.edit(1, { start: 6, end: 6, text: 'second\n' }), true);
+  assert.equal(session.dirty, false);
+  assert.equal(session.bytes.toString('utf8'), original);
+});
+
+test('external edits, missing targets and unsupported encodings preserve the draft and disk', (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-conflict-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'example.markdown');
+  const copy = path.join(root, 'saved.md');
+  fs.writeFileSync(file, 'source\n');
+  const session = new EditSession(file);
+  assert.equal(session.edit(0, { start: 0, end: 6, text: 'draft' }), true);
+  fs.writeFileSync(file, 'external\n');
+  assert.throws(() => session.save(), /External modification/);
+  assert.equal(session.dirty && session.conflict, true);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'external\n');
+  assert.throws(() => session.saveAs(file, () => false), /separate file/);
+  assert.throws(() => session.saveAs('\\\\server\\share\\copy.md', () => false), /Invalid save target/);
+  assert.throws(() => session.saveAs(path.join(root, 'file.exe'), () => false), /Invalid save target/);
+  assert.throws(() => session.saveAs(copy, () => true), /separate file/);
+  assert.equal(session.saveAs(copy, () => false), copy);
+  assert.equal(fs.readFileSync(copy, 'utf8'), 'draft\n');
+  fs.unlinkSync(file);
+  assert.throws(() => session.save(), /External modification/);
+  assert.equal(session.text, 'draft\n');
+  fs.writeFileSync(file, Buffer.from([0xff, 0xfe, 0x61, 0]));
+  assert.throws(() => new EditSession(file), /encoded data/);
+});
 
 test('desktop security validates IPC senders, messages, network requests, and CSP', () => {
   const mainFrame = { url: APP_INDEX_URL };
@@ -45,6 +142,11 @@ test('desktop security validates IPC senders, messages, network requests, and CS
   assert.equal(validDesktopMessage({ type: 'setMode', value: 'rtl' }), true);
   assert.equal(validDesktopMessage({ type: 'exec', command: 'calc.exe' }), false);
   assert.equal(validDesktopMessage({ type: 'readFile', path: 'C:\\Windows\\win.ini' }), false);
+  assert.equal(validDesktopMessage({ type: 'editorSaveAs', path: 'C:\\Windows\\win.ini' }), false);
+  const change = { type: 'editorEdit', session: '2cbabc58-fa8f-444d-a8fc-f290695476f9', revision: 0, request: 1 };
+  assert.equal(validDesktopMessage({ ...change, change: { start: 0, end: 0, text: 'متن\u200c' } }), true);
+  assert.equal(validDesktopMessage({ ...change, change: { start: 0, end: 0, text: '\ud800' } }), false);
+  assert.equal(validDesktopMessage({ ...change, change: { start: 9, end: 2, text: '' } }), false);
 
   assert.equal(isAllowedNetworkRequest('mdreader://app/index.html'), true);
   assert.equal(isAllowedNetworkRequest('mdreader://doc/1/0123456789abcdef01234567'), true);

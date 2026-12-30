@@ -4,7 +4,7 @@ const { languages, localization } = require('./i18n');
 const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (character) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 
-function shell({ css, katexCss, js, navigation, diagrams, nonce, csp, host = 'vscode', ui = localization('en') }) {
+function shell({ css, katexCss, js, navigation, diagrams, editor, nonce, csp, host = 'vscode', ui = localization('en') }) {
   const desktop = host === 'desktop';
   const text = (key) => `<span data-text="${key}">${escape(ui.t(key))}</span>`;
   const option = (value, key) => `<option value="${value}" data-text="${key}">${escape(ui.t(key))}</option>`;
@@ -42,7 +42,7 @@ ${script(navigation)}
 ${script(diagrams)}
 ${script(js)}
 </head>
-<body>
+<body data-editor-module="${escape(editor)}">
 <header id="toolbar">
   <div class="toolbar-row">
 ${openButton}    <button id="outline-toggle" type="button" aria-expanded="false" aria-controls="outline">${text('outline')}</button>
@@ -67,7 +67,11 @@ ${openButton}    <button id="outline-toggle" type="button" aria-expanded="false"
     <button id="settings-open" type="button" aria-haspopup="dialog">${text('settings')}</button>
     <button id="copy" type="button">${text('copy')}</button>
     <button id="print" type="button" title="${escape(ui.t('printHint'))}" data-title="printHint">${text('print')}</button>
-${savePdfButton}    <button id="edit" type="button">${text('editSource')}</button>
+${savePdfButton}    <div class="group" role="group" aria-label="${escape(ui.t('editorMode'))}" data-label="editorMode">
+      <button id="read-mode" type="button" data-edit-mode="reader" aria-pressed="true">${text('editorReader')}</button>
+      <button id="edit" type="button"${desktop ? ' data-edit-mode="raw" aria-pressed="false"' : ''}>${text(desktop ? 'editorRaw' : 'editSource')}</button>
+      <button id="visual-mode" type="button" data-edit-mode="visual" aria-pressed="false">${text('editorVisual')}</button>
+    </div>
   </div>
   <form id="reader-search" role="search" aria-label="${escape(ui.t('findDocument'))}" data-label="findDocument" hidden>
     <input id="search-input" type="search" aria-label="${escape(ui.t('findDocument'))}" data-label="findDocument" placeholder="${escape(ui.t('findDocument'))}" data-placeholder="findDocument" autocomplete="off" dir="auto">
@@ -77,6 +81,13 @@ ${savePdfButton}    <button id="edit" type="button">${text('editSource')}</butto
     <button id="search-close" type="button" aria-label="${escape(ui.t('closeSearch'))}" data-label="closeSearch">×</button>
   </form>
 </header>
+<p id="reader-status" class="screen-reader-only" role="status"></p>
+${desktop ? '' : `<section id="editor-recovery" class="editor-actions" hidden>
+  <span role="status" data-text="editorRecovered">${escape(ui.t('editorRecovered'))}</span>
+  <button type="button" data-recover="open">${text('editorOpenRecovered')}</button>
+  <button type="button" data-recover="copy">${text('editorCopyRecovered')}</button>
+  <button type="button" data-recover="discard">${text('editorDiscardRecovered')}</button>
+</section>`}
 <div id="reader-layout">
   <nav id="outline" aria-label="${escape(ui.t('outlineAria'))}" data-label="outlineAria" hidden>
     <div class="outline-header">
@@ -97,7 +108,8 @@ ${savePdfButton}    <button id="edit" type="button">${text('editSource')}</butto
     </div>
     <div id="outline-list"></div>
   </nav>
-${emptyState}  <main id="content" aria-label="${escape(ui.t('document'))}" data-label="document" tabindex="-1"></main>
+${emptyState}  <section id="editor-pane" hidden></section>
+  <main id="content" aria-label="${escape(ui.t('document'))}" data-label="document" tabindex="-1"></main>
 </div>
 <dialog id="reader-settings" aria-labelledby="settings-heading">
   <div class="settings-header"><h2 id="settings-heading">${text('settings')}</h2><button id="settings-close" type="button" data-label="closeSettings" aria-label="${escape(ui.t('closeSettings'))}">×</button></div>
@@ -119,7 +131,6 @@ ${emptyState}  <main id="content" aria-label="${escape(ui.t('document'))}" data-
   ${section('language', field('language', `<select data-preference="language">${option('auto', 'auto')}${Object.entries(languages).map(([locale, entry]) => `<option value="${locale}" lang="${locale}" dir="${entry.dir}"${entry.preview ? ` data-preview-name="${escape(entry.name)}"` : ''}>${escape(entry.name)}${entry.preview ? ` (${escape(ui.t('previewLanguage'))})` : ''}</option>`).join('')}</select>`), 'language')}
   ${section('navigation', select('fileNavigation', 'treeMode', [['linked', 'linked'], ['folder', 'folder']]), 'fileNavigation')}
 </dialog>
-<p id="reader-status" class="screen-reader-only" role="status"></p>
 </body>
 </html>`;
 }

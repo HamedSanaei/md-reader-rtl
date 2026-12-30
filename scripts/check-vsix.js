@@ -38,10 +38,11 @@ const license = names.find((name) => /^extension\/LICENSE(?:\.txt)?$/i.test(name
 assert.match(read(license), /Copyright \(c\) 2026 High Tech Business Solutions LLC/);
 assert.match(read('extension/media/fonts/OFL.txt'), /SIL OPEN FONT LICENSE/);
 assert.match(read('extension/dist/THIRD_PARTY_NOTICES.txt'), /mermaid.+MIT/);
+assert.match(read('extension/dist/THIRD_PARTY_NOTICES.txt'), /prosemirror-view.+MIT/);
 for (const item of [
   'media/fonts/Vazirmatn-Variable.woff2', 'media/viewer.js', 'media/viewer.css',
   'media/fonts/Dastkhat-Variable.woff2', 'media/fonts/Dastkhat-OFL.txt', 'package.nls.json',
-  'media/navigation.js', 'dist/extension.js', 'dist/render.js', 'dist/diagrams.js',
+  'media/navigation.js', 'dist/extension.js', 'dist/render.js', 'dist/diagrams.js', 'dist/editor.js',
 ]) read('extension/' + item);
 
 for (const language of Object.keys(languages)) {
@@ -62,7 +63,7 @@ assert.ok(fontUrls.length >= 20, 'KaTeX font references missing');
 for (const [, entry] of fontUrls) read('extension/dist/katex/' + entry);
 const diagramFiles = names.filter((name) => /^extension\/dist\/chunks\/.*\.js$/.test(name));
 assert.ok(diagramFiles.length > 10, 'Mermaid bundles missing');
-for (const bundle of ['extension/dist/diagrams.js', ...diagramFiles]) {
+for (const bundle of ['extension/dist/diagrams.js', 'extension/dist/editor.js', ...diagramFiles]) {
   const code = read(bundle);
   for (const [, asset] of code.matchAll(/["'](\.\/(?:chunks\/)?[^"'\\/\s]+-[A-Z0-9]{8}\.js)["']/g)) {
     assert.ok(archive.getEntry(path.posix.join(path.posix.dirname(bundle), asset)), 'missing bundled import ' + asset);

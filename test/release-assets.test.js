@@ -89,3 +89,27 @@ test('combined release verification checks VSIX + Windows installer and rejects 
   fs.copyFileSync(appxSource, path.join(directory, 'MdReaderRTL-0.2.4-win-x64.appx'));
   assert.throws(() => verifyCombinedRelease(directory, '0.2.4'), /Unexpected or incomplete combined release assets/);
 });
+
+test('stable installer alias has the same bytes and its own checksum while prereleases omit it', (t) => {
+  const { source, directory } = fixture(t);
+  const bytes = Buffer.from([0x4d, 0x5a, 0, 1]);
+  fs.writeFileSync(source, bytes);
+  const alias = 'MdReaderRTL-latest-win-x64-setup.exe';
+  const aliasFile = path.join(directory, alias);
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  prepareInstallerAsset(source, directory, '1.0.0');
+  assert.deepEqual(fs.readFileSync(aliasFile), bytes);
+  assert.equal(fs.readFileSync(aliasFile + '.sha256', 'utf8'), `${hash}  ${alias}\n`);
+  const wrong = Buffer.from([0x4d, 0x5a, 0, 2]);
+  fs.writeFileSync(aliasFile, wrong);
+  assert.throws(() => verifyInstallerAsset(directory, '1.0.0'), /Invalid checksum/);
+  fs.writeFileSync(aliasFile + '.sha256', `${createHash('sha256').update(wrong).digest('hex')}  ${alias}\n`);
+  assert.throws(() => verifyInstallerAsset(directory, '1.0.0'), /differs from the versioned installer/);
+  const prerelease = directory + '-rc';
+  prepareAssets(source, prerelease, '1.0.0-rc.1');
+  prepareInstallerAsset(source, prerelease, '1.0.0-rc.1');
+  assert.equal(verifyCombinedRelease(prerelease, '1.0.0-rc.1').prerelease, true);
+  assert.equal(fs.existsSync(path.join(prerelease, alias)), false);
+  fs.copyFileSync(source, path.join(prerelease, alias));
+  assert.throws(() => verifyCombinedRelease(prerelease, '1.0.0-rc.1'), /Unexpected or incomplete/);
+});
