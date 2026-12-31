@@ -271,12 +271,12 @@
       "webview/context": [
         {
           "command": "mdReaderRtl.visualUndo",
-          "when": "activeCustomEditorId == mdReaderRtl.viewer && mdReaderRtl.visualEditorActive",
+          "when": "webviewId == 'mdReaderRtl.viewer' && activeCustomEditorId == mdReaderRtl.viewer && mdReaderRtl.visualEditorActive",
           "group": "1_history@1"
         },
         {
           "command": "mdReaderRtl.visualRedo",
-          "when": "activeCustomEditorId == mdReaderRtl.viewer && mdReaderRtl.visualEditorActive",
+          "when": "webviewId == 'mdReaderRtl.viewer' && activeCustomEditorId == mdReaderRtl.viewer && mdReaderRtl.visualEditorActive",
           "group": "1_history@2"
         }
       ],

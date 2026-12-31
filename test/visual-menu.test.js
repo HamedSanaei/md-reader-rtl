@@ -30,14 +30,14 @@ test('VS Code manifest contributes Visual Undo/Redo commands and supported custo
   // VS Code does not support extensions injecting into top-level native menubar/edit/menu.
   assert.equal(manifest.contributes.menus['menubar/edit/menu'], undefined);
 
-  const expectedWhen = 'activeCustomEditorId == mdReaderRtl.viewer && mdReaderRtl.visualEditorActive';
+  const visualOnly = 'activeCustomEditorId == mdReaderRtl.viewer && mdReaderRtl.visualEditorActive';
   for (const surface of ['editor/title', 'webview/context', 'commandPalette']) {
     const items = manifest.contributes.menus[surface];
+    const expectedWhen = surface === 'webview/context' ? `webviewId == 'mdReaderRtl.viewer' && ${visualOnly}` : visualOnly;
     assert.ok(Array.isArray(items), `menu surface ${surface} must be defined`);
     for (const command of ['mdReaderRtl.visualUndo', 'mdReaderRtl.visualRedo']) {
-      const entry = items.find((item) => item.command === command);
-      assert.ok(entry, `${command} must appear in ${surface}`);
-      assert.equal(entry.when, expectedWhen, `${command} in ${surface} must be scoped to Visual mode`);
+      const conditions = items.filter((item) => item.command === command).map((item) => item.when);
+      assert.deepEqual(conditions, [expectedWhen], `${command} must appear only in the reader's Visual mode on ${surface}`);
     }
   }
 });
@@ -270,7 +270,9 @@ test('extension host tracks per-tab Visual history context keys and routes comma
   activateCustomTab(tabB);
   await tabB.receive({ type: 'ready' });
   assert.deepEqual(api.getVisualContext(), { active: false, canUndo: false, canRedo: false });
+  assert.equal(contextValues.get('mdReaderRtl.visualEditorActive'), false);
   assert.equal(commands.get('mdReaderRtl.visualUndo')(), false);
+  assert.equal(commands.get('mdReaderRtl.visualRedo')(), false);
   assert.equal(tabA.posted.filter((m) => m.type === 'editorIntent').length, 1);
 
   // Tab B enters Visual mode with independent history state (canUndo=false, canRedo=true).
@@ -288,6 +290,8 @@ test('extension host tracks per-tab Visual history context keys and routes comma
   activeGroup.activeTab = { input: new TabInputText(tabA.uri), group: activeGroup, isActive: true };
   for (const fn of tabListeners) fn({ opened: [], closed: [], changed: [] });
   assert.deepEqual(api.getVisualContext(), { active: false, canUndo: false, canRedo: false });
+  assert.equal(contextValues.get('mdReaderRtl.visualEditorActive'), false);
+  assert.equal(commands.get('mdReaderRtl.visualUndo')(), false);
   assert.equal(commands.get('mdReaderRtl.visualRedo')(), false);
 
   // Switch back to Tab A -> restores Tab A's own history state.
