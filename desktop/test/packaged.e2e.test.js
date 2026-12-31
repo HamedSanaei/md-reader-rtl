@@ -627,6 +627,17 @@ test('packaged Windows app launches empty state, enforces strict security sandbo
     await docRun.page.waitForFunction(() => document.getElementById('fontValue').textContent === '19');
     await docRun.page.locator('#appearance').selectOption('dark');
     await docRun.page.locator('body[data-appearance="dark"]').waitFor();
+    const darkSelects = await docRun.page.evaluate(() => ({
+      rootScheme: getComputedStyle(document.documentElement).colorScheme,
+      selectScheme: getComputedStyle(document.getElementById('appearance')).colorScheme,
+      optionBg: getComputedStyle(document.querySelector('#appearance option')).backgroundColor,
+      optionColor: getComputedStyle(document.querySelector('#appearance option')).color,
+    }));
+    assert.equal(darkSelects.rootScheme, 'dark');
+    assert.equal(darkSelects.selectScheme, 'dark');
+    assert.notEqual(darkSelects.optionBg, darkSelects.optionColor);
+    assert.equal(darkSelects.optionBg, 'rgb(32, 35, 41)');
+    assert.equal(darkSelects.optionColor, 'rgb(229, 233, 239)');
     await docRun.page.locator('button[data-mode="ltr"]').click();
     await docRun.page.waitForFunction(() => document.getElementById('content').getAttribute('dir') === 'ltr');
 

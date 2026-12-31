@@ -181,7 +181,19 @@
     }
   }
 
+  function syncColorScheme() {
+    const highContrastLight = body.classList.contains('vscode-high-contrast-light');
+    const highContrastDark = body.classList.contains('vscode-high-contrast') && !highContrastLight;
+    const appearanceMode = body.dataset.appearance || 'auto';
+    const isDark = highContrastDark || (!highContrastLight && (
+      appearanceMode === 'dark' ||
+      (appearanceMode === 'auto' && (body.classList.contains('vscode-dark') || body.classList.contains('system-dark')))
+    ));
+    document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+  }
+
   function refreshDiagrams() {
+    syncColorScheme();
     diagrams?.refresh(content, settings);
   }
 
@@ -216,6 +228,7 @@
     ];
     for (const [property, value] of styles) body.style.setProperty(property, value || '');
     body.dataset.appearance = data.appearance || 'auto';
+    syncColorScheme();
     appearance.value = body.dataset.appearance;
     fontValue.textContent = new Intl.NumberFormat(document.documentElement.lang).format(size);
     fontDown.disabled = size <= 12;

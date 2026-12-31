@@ -346,3 +346,148 @@ test('desktop update banner is non-blocking, focus-safe, localized, accessible, 
   assert.deepEqual(await page.evaluate(() => window.posts.at(-1)), { type: 'setPreferences', value: { checkForUpdates: false } });
   assert.deepEqual(errors, []);
 });
+
+test('all native select dropdowns and options maintain WCAG contrast, color-scheme, and keyboard access in Light, Dark, and High Contrast', { timeout: 45_000 }, async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE || undefined, args: ['--no-sandbox'] });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: { width: 1020, height: 680 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    window.posts = [];
+    window.acquireVsCodeApi = () => ({
+      postMessage: (message) => window.posts.push(message),
+      setState: () => {},
+      getState: () => ({}),
+    });
+  });
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/') {
+      await route.fulfill({ contentType: 'text/html; charset=utf-8', body: shell({
+        host: 'vscode', css, js, navigation, diagrams, nonce,
+        csp: "default-src 'none'; script-src 'nonce-" + nonce + "' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'",
+      }) });
+    } else if ([css, js, navigation].includes(url.pathname)) {
+      await route.fulfill({ contentType: url.pathname === css ? 'text/css' : 'text/javascript',
+        body: await fs.readFile(path.join(media, url.pathname.slice(1))) });
+    } else if (['/fonts/Vazirmatn-Variable.woff2', '/fonts/Dastkhat-Variable.woff2'].includes(url.pathname)) {
+      await route.fulfill({ contentType: 'font/woff2', body: await fs.readFile(path.join(media, url.pathname.slice(1))) });
+    } else {
+      await route.fulfill({ status: 404 });
+    }
+  });
+  await page.goto(origin);
+  await page.waitForFunction(() => window.posts.some((m) => m.type === 'ready'));
+  await fillDocument(page, '# Dropdown Contrast\n\nTest content');
+  await page.locator('#content h1').waitFor();
+
+  const auditSelects = () => page.evaluate(() => {
+    const parseRgb = (cssColor) => {
+      const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(cssColor || '');
+      return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+    };
+    const lum = ([r, g, b]) => {
+      const ch = [r, g, b].map((v) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+    };
+    const contrast = (fg, bg) => {
+      const a = parseRgb(fg);
+      const b = parseRgb(bg);
+      if (!a || !b) return 0;
+      const l1 = lum(a);
+      const l2 = lum(b);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+    const selects = Array.from(document.querySelectorAll('select'));
+    return {
+      rootColorScheme: getComputedStyle(document.documentElement).colorScheme,
+      bodyColorScheme: getComputedStyle(document.body).colorScheme,
+      count: selects.length,
+      items: selects.map((el) => {
+        const s = getComputedStyle(el);
+        const options = Array.from(el.options).map((opt) => {
+          const os = getComputedStyle(opt);
+          return {
+            value: opt.value,
+            selected: opt.selected,
+            color: os.color,
+            backgroundColor: os.backgroundColor,
+            contrast: contrast(os.color, os.backgroundColor),
+          };
+        });
+        return {
+          id: el.id || el.dataset.preference,
+          colorScheme: s.colorScheme,
+          color: s.color,
+          backgroundColor: s.backgroundColor,
+          contrast: contrast(s.color, s.backgroundColor),
+          minOptionContrast: Math.min(...options.map((o) => o.contrast)),
+          options,
+        };
+      }),
+    };
+  });
+
+  // 1. Dark appearance (even when host VS Code body starts in light theme).
+  await page.evaluate(() => document.body.classList.add('vscode-light'));
+  await applySettings(page, { appearance: 'dark', ui: languagePayload('en') });
+  await page.locator('body[data-appearance="dark"]').waitFor();
+  await page.locator('#settings-open').click();
+  const darkAudit = await auditSelects();
+  assert.equal(darkAudit.count, 7, 'should audit toolbar, files, and all 5 settings selects');
+  assert.equal(darkAudit.rootColorScheme, 'dark');
+  assert.equal(darkAudit.bodyColorScheme, 'dark');
+  for (const item of darkAudit.items) {
+    assert.equal(item.colorScheme, 'dark', `${item.id} colorScheme`);
+    assert.ok(item.contrast >= 4.5, `${item.id} select contrast ${item.contrast} < 4.5`);
+    assert.ok(item.minOptionContrast >= 4.5, `${item.id} option contrast ${item.minOptionContrast} < 4.5`);
+  }
+  const darkScan = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  assert.deepEqual(darkScan.violations.map(({ id }) => id), []);
+
+  // Keyboard navigation works natively on the select control (ArrowUp/ArrowDown).
+  const settingsAppearance = page.locator('#reader-settings select[data-preference="appearance"]');
+  await settingsAppearance.focus();
+  await settingsAppearance.press('ArrowUp');
+  assert.equal(await settingsAppearance.inputValue(), 'light');
+  await settingsAppearance.press('ArrowDown');
+  assert.equal(await settingsAppearance.inputValue(), 'dark');
+  await page.locator('#settings-close').click();
+
+  // 2. Light appearance + RTL Persian labels remain readable.
+  await applySettings(page, { appearance: 'light', ui: languagePayload('fa') });
+  await page.locator('body[data-appearance="light"]').waitFor();
+  const lightAudit = await auditSelects();
+  assert.equal(lightAudit.rootColorScheme, 'light');
+  for (const item of lightAudit.items) {
+    assert.equal(item.colorScheme, 'light', `${item.id} light colorScheme`);
+    assert.ok(item.contrast >= 4.5, `${item.id} light select contrast`);
+    assert.ok(item.minOptionContrast >= 4.5, `${item.id} light option contrast`);
+  }
+
+  // 3. High Contrast Dark keeps dark color-scheme and full contrast.
+  await page.evaluate(() => {
+    document.body.classList.remove('vscode-light');
+    document.body.classList.add('vscode-high-contrast');
+    document.body.style.setProperty('--vscode-editor-background', 'rgb(0, 0, 0)');
+    document.body.style.setProperty('--vscode-editor-foreground', 'rgb(255, 255, 255)');
+    document.body.style.setProperty('--vscode-dropdown-background', 'rgb(0, 0, 0)');
+    document.body.style.setProperty('--vscode-dropdown-foreground', 'rgb(255, 255, 255)');
+    document.body.style.setProperty('--vscode-dropdown-listBackground', 'rgb(0, 0, 0)');
+    document.body.style.setProperty('--vscode-list-activeSelectionBackground', 'rgb(0, 95, 184)');
+    document.body.style.setProperty('--vscode-list-activeSelectionForeground', 'rgb(255, 255, 255)');
+  });
+  await applySettings(page, { appearance: 'auto', ui: languagePayload('en') });
+  const hcAudit = await auditSelects();
+  assert.equal(hcAudit.rootColorScheme, 'dark');
+  for (const item of hcAudit.items) {
+    assert.ok(item.contrast >= 7, `${item.id} HC contrast`);
+    assert.ok(item.minOptionContrast >= 4.5, `${item.id} HC option contrast`);
+  }
+  assert.deepEqual(errors, []);
+});
