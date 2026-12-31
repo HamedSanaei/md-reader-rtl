@@ -21,6 +21,13 @@ echo "${CONTENTS}" | grep -q "usr/share/mime/packages/md-reader-rtl.xml"
 echo "${CONTENTS}" | grep -q "opt/Md Reader RTL/md-reader-rtl"
 echo "${CONTENTS}" | grep -q "opt/Md Reader RTL/resources/app.asar"
 
+echo "==> Inspecting Arch package .INSTALL hooks"
+INSTALL_SCRIPT="$(tar -xJf "${PACMAN_PATH}" -O .INSTALL)"
+echo "${INSTALL_SCRIPT}"
+echo "${INSTALL_SCRIPT}" | grep -q "post_install"
+echo "${INSTALL_SCRIPT}" | grep -q "post_upgrade"
+echo "${INSTALL_SCRIPT}" | grep -q "post_remove"
+
 echo "==> Preparing Arch test dependencies and unprivileged user"
 pacman -Sy --noconfirm --needed xorg-server-xvfb desktop-file-utils shared-mime-info xdg-utils which
 if ! id -u mdtester >/dev/null 2>&1; then
@@ -77,6 +84,7 @@ pacman -U --noconfirm "${PACMAN_PATH}"
 pacman -Q md-reader-rtl | grep -Eq "^md-reader-rtl ${EXPECTED_ARCH_VER}-"
 
 echo "==> Verifying desktop entry, icon, and Markdown MIME associations"
+ls -la /usr/bin/md-reader-rtl
 test -x /usr/bin/md-reader-rtl
 test -f /usr/share/applications/md-reader-rtl.desktop
 test -n "$(find /usr/share/icons/hicolor -path '*/apps/md-reader-rtl.png' -print -quit)"
@@ -85,7 +93,7 @@ desktop-file-validate /usr/share/applications/md-reader-rtl.desktop
 grep -q "MimeType=.*text/markdown" /usr/share/applications/md-reader-rtl.desktop
 grep -q 'pattern="\*\.md"' /usr/share/mime/packages/md-reader-rtl.xml
 grep -q 'pattern="\*\.markdown"' /usr/share/mime/packages/md-reader-rtl.xml
-MIME_MD="$(xdg-mime query filetype "${USER_DOCS}/sample.md")"
+MIME_MD="$(gio info -a standard::content-type "${USER_DOCS}/sample.md" 2>/dev/null | awk -F': ' '/standard::content-type/{print $2}' || xdg-mime query filetype "${USER_DOCS}/sample.md")"
 echo "Detected MIME type for .md: ${MIME_MD}"
 echo "${MIME_MD}" | grep -Eq '^text/(x-)?markdown$'
 

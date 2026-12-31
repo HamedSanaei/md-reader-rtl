@@ -108,6 +108,10 @@
     "packageName": "md-reader-rtl",
     "artifactName": "MdReaderRTL-${version}-linux-x64.pacman",
     "compression": "xz",
+    "fpm": [
+      "--after-upgrade",
+      "build/linux/pacman-after-upgrade.sh"
+    ],
     "depends": [
       "gtk3",
       "nss",
