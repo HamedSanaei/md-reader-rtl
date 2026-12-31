@@ -548,7 +548,7 @@ test('Files breadcrumb provides spacing, subtle separators, safe wrapping, and L
   };
 
   // 1. One-level directory (Linked mode): clear gap and subtle aria-hidden separator between segments.
-  await pushTree(['rust-xray-core', 'README.md']);
+  await pushTree(['docs', 'README.md']);
   await page.locator('#files-breadcrumb [aria-current="page"]').waitFor();
   const oneLevel = await page.evaluate(() => {
     const crumb = document.getElementById('files-breadcrumb');
@@ -556,29 +556,46 @@ test('Files breadcrumb provides spacing, subtle separators, safe wrapping, and L
     const ancestor = crumb.querySelector('button[data-depth="0"]');
     const sep = crumb.querySelector('.breadcrumb-sep');
     const current = crumb.querySelector('[aria-current="page"]');
+    const aRect = ancestor.getBoundingClientRect();
+    const sRect = sep.getBoundingClientRect();
+    const cRect = current.getBoundingClientRect();
     return {
       dir: crumb.getAttribute('dir'),
       display: style.display,
       columnGap: parseFloat(style.columnGap),
+      rowGap: parseFloat(style.rowGap),
       paddingTop: parseFloat(style.paddingTop),
       marginTop: parseFloat(style.marginTop),
       sepHidden: sep?.getAttribute('aria-hidden'),
-      ancestorRight: ancestor.getBoundingClientRect().right,
-      sepLeft: sep.getBoundingClientRect().left,
-      sepRight: sep.getBoundingClientRect().right,
-      currentLeft: current.getBoundingClientRect().left,
+      ancestorToSepGap: sRect.left - aRect.right,
+      sepToCurrentGap: cRect.left - sRect.right,
+      sameRow: Math.abs(cRect.top - sRect.top) < 12,
       overflow: crumb.scrollWidth > crumb.clientWidth + 1,
     };
   });
   assert.equal(oneLevel.dir, 'ltr');
   assert.equal(oneLevel.display, 'flex');
   assert.ok(oneLevel.columnGap >= 4, 'breadcrumb must have horizontal segment gap');
+  assert.ok(oneLevel.rowGap >= 4, 'breadcrumb must have vertical row gap');
   assert.ok(oneLevel.paddingTop >= 4, 'breadcrumb must have vertical padding');
   assert.ok(oneLevel.marginTop >= 4, 'breadcrumb must have spacing from controls');
   assert.equal(oneLevel.sepHidden, 'true');
-  assert.ok(oneLevel.sepLeft - oneLevel.ancestorRight >= 4, 'clear space between ancestor and separator');
-  assert.ok(oneLevel.currentLeft - oneLevel.sepRight >= 4, 'clear space between separator and current file');
+  assert.equal(oneLevel.sameRow, true, 'short one-level breadcrumb should sit on one row');
+  assert.ok(oneLevel.ancestorToSepGap >= 4, 'clear space between ancestor and separator');
+  assert.ok(oneLevel.sepToCurrentGap >= 4, 'clear space between separator and current file');
   assert.equal(oneLevel.overflow, false);
+
+  // Also verify Issue #43 repro path wraps or spaces cleanly without overflow or overlap.
+  await pushTree(['rust-xray-core', 'README.md']);
+  const reproCheck = await page.evaluate(() => {
+    const crumb = document.getElementById('files-breadcrumb');
+    const sRect = crumb.querySelector('.breadcrumb-sep').getBoundingClientRect();
+    const cRect = crumb.querySelector('[aria-current="page"]').getBoundingClientRect();
+    const separated = (cRect.left - sRect.right >= 4) || (cRect.top - sRect.bottom >= 3);
+    return { separated, overflow: crumb.scrollWidth > crumb.clientWidth + 1 };
+  });
+  assert.equal(reproCheck.separated, true, 'repro path segments must never touch or overlap');
+  assert.equal(reproCheck.overflow, false);
 
   // Clicking ancestor in linked mode requests switching to folder mode.
   await page.locator('#files-breadcrumb button[data-depth="0"]').click();

@@ -46,6 +46,8 @@ Md Reader RTL also provides standalone offline Linux desktop packages built from
 
 ## Build from source on Linux (x86_64)
 
+Building the Arch `.pacman` package on Debian/Ubuntu requires `bsdtar` (`sudo apt install libarchive-tools`).
+
 ```sh
 npm ci
 npm ci --prefix desktop

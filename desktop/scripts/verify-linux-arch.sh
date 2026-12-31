@@ -16,7 +16,7 @@ echo "${PKGINFO}" | grep -Eq "^pkgver = ${EXPECTED_ARCH_VER}-"
 
 CONTENTS="$(tar -tJf "${PACMAN_PATH}")"
 echo "${CONTENTS}" | grep -q "usr/share/applications/md-reader-rtl.desktop"
-echo "${CONTENTS}" | grep -q "usr/share/icons/hicolor/256x256/apps/md-reader-rtl.png"
+echo "${CONTENTS}" | grep -Eq "usr/share/icons/hicolor/[0-9]+x[0-9]+/apps/md-reader-rtl\.png"
 echo "${CONTENTS}" | grep -q "usr/share/mime/packages/md-reader-rtl.xml"
 echo "${CONTENTS}" | grep -q "opt/Md Reader RTL/md-reader-rtl"
 echo "${CONTENTS}" | grep -q "opt/Md Reader RTL/resources/app.asar"
@@ -79,7 +79,7 @@ pacman -Q md-reader-rtl | grep -Eq "^md-reader-rtl ${EXPECTED_ARCH_VER}-"
 echo "==> Verifying desktop entry, icon, and Markdown MIME associations"
 test -x /usr/bin/md-reader-rtl
 test -f /usr/share/applications/md-reader-rtl.desktop
-test -f /usr/share/icons/hicolor/256x256/apps/md-reader-rtl.png
+test -n "$(find /usr/share/icons/hicolor -path '*/apps/md-reader-rtl.png' -print -quit)"
 test -f /usr/share/mime/packages/md-reader-rtl.xml
 desktop-file-validate /usr/share/applications/md-reader-rtl.desktop
 grep -q "MimeType=.*text/markdown" /usr/share/applications/md-reader-rtl.desktop

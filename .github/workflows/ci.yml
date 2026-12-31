@@ -113,6 +113,12 @@ jobs:
           desktop_version=$(node -p 'require("./desktop/package.json").version')
           test "$root_version" = "$desktop_version"
       - run: npm test --prefix desktop
+      - name: Install Linux packaging tools (bsdtar for pacman target)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libarchive-tools
       - run: npm run build:linux --prefix desktop
       - name: Stage and verify Linux packages and metadata
         shell: bash

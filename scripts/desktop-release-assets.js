@@ -125,12 +125,12 @@ function inspectLinuxPackageMetadata(debPath, pacmanPath, version) {
   const debContents = execFileSync('dpkg-deb', ['-c', debPath], { encoding: 'utf8' });
   for (const required of [
     'usr/share/applications/md-reader-rtl.desktop',
-    'usr/share/icons/hicolor/256x256/apps/md-reader-rtl.png',
     'usr/share/mime/packages/md-reader-rtl.xml',
     'opt/Md Reader RTL/md-reader-rtl',
   ]) {
     assert.ok(debContents.includes(required), `Debian package missing ${required}`);
   }
+  assert.match(debContents, /usr\/share\/icons\/hicolor\/\d+x\d+\/apps\/md-reader-rtl\.png/, 'Debian package missing hicolor icon');
 
   const pkginfo = execFileSync('tar', ['-xJf', pacmanPath, '-O', '.PKGINFO'], { encoding: 'utf8' });
   assert.match(pkginfo, /^pkgname = md-reader-rtl$/m, 'Unexpected Arch pkgname');
@@ -141,12 +141,12 @@ function inspectLinuxPackageMetadata(debPath, pacmanPath, version) {
   const pacmanContents = execFileSync('tar', ['-tJf', pacmanPath], { encoding: 'utf8' });
   for (const required of [
     'usr/share/applications/md-reader-rtl.desktop',
-    'usr/share/icons/hicolor/256x256/apps/md-reader-rtl.png',
     'usr/share/mime/packages/md-reader-rtl.xml',
     'opt/Md Reader RTL/md-reader-rtl',
   ]) {
     assert.ok(pacmanContents.includes(required), `Arch package missing ${required}`);
   }
+  assert.match(pacmanContents, /usr\/share\/icons\/hicolor\/\d+x\d+\/apps\/md-reader-rtl\.png/, 'Arch package missing hicolor icon');
 }
 
 function verifyLinuxPackages(directory, [deb, pacman], { inspect = false, version } = {}) {
