@@ -148,7 +148,8 @@ async function checkMarketplaceUpdate({
   };
   const body = JSON.stringify({
     filters: [{ criteria: [{ filterType: 7, value: EXTENSION_ID }], pageNumber: 1, pageSize: 1 }],
-    flags: 0x211,
+    // IncludeVersions | IncludeVersionProperties | IncludeLatestPrereleaseAndStableVersionOnly
+    flags: 0x10011,
   });
   const response = await fetchJsonWithRetry(MARKETPLACE_QUERY_URL, { method: 'POST', headers, body }, {
     fetchImpl, timeoutMs, maxRetries, retryDelayMs,

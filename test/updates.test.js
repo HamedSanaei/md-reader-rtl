@@ -144,14 +144,15 @@ test('VS Code Marketplace update checks validate publisher/ID, ignore prerelease
   assert.equal(requests[0].init.headers.Authorization, undefined);
   assert.equal(requests[0].init.headers.Cookie, undefined);
   const sentBody = JSON.parse(requests[0].init.body);
+  assert.equal(sentBody.flags, 0x10011);
   assert.deepEqual(sentBody.filters[0].criteria, [{ filterType: 7, value: EXTENSION_ID }]);
 
   // HTTP 304 with ETag reuses cached metadata cleanly.
   let seenIfNoneMatch = null;
   const cachedRes = await checkMarketplaceUpdate({
     currentVersion: '0.3.0',
-    etag: '"mp-v1"',
-    cached: { latestVersion: '0.4.0' },
+    etag: res.etag,
+    cached: res,
     fetchImpl: async (_url, init) => {
       seenIfNoneMatch = init.headers['If-None-Match'];
       return mockResponse({ status: 304, headers: { etag: '"mp-v1"' } });
@@ -160,6 +161,7 @@ test('VS Code Marketplace update checks validate publisher/ID, ignore prerelease
   assert.equal(seenIfNoneMatch, '"mp-v1"');
   assert.equal(cachedRes.status, 'update-available');
   assert.equal(cachedRes.notModified, true);
+  assert.equal(cachedRes.etag, res.etag);
   assert.equal(cachedRes.latestVersion, '0.4.0');
 
   // Up-to-date when installed equals latest.
@@ -182,6 +184,30 @@ test('VS Code Marketplace update checks validate publisher/ID, ignore prerelease
   });
   assert.equal(wrongPublisher.status, 'error');
   assert.equal(wrongPublisher.error, 'invalid_metadata');
+});
+
+test('Marketplace selects the stable release regardless of channel order and rejects missing stable metadata', async () => {
+  const stable = { version: '0.4.0', properties: [] };
+  const preview = { version: '0.5.0', properties: [{ key: 'Microsoft.VisualStudio.Code.PreRelease', value: 'true' }] };
+  const check = (json) => checkMarketplaceUpdate({
+    currentVersion: '0.3.0',
+    fetchImpl: async () => mockResponse({ json }),
+  });
+  for (const versions of [[stable], [preview, stable], [stable, preview]]) {
+    const result = await check(marketplacePayload(versions));
+    assert.equal(result.status, 'update-available');
+    assert.equal(result.latestVersion, '0.4.0');
+  }
+  for (const json of [
+    marketplacePayload([preview]),
+    marketplacePayload([{ version: '0.4.0-rc.1' }]),
+    marketplacePayload(null),
+    { results: [{}] },
+  ]) {
+    const result = await check(json);
+    assert.equal(result.status, 'error');
+    assert.equal(result.error, 'invalid_metadata');
+  }
 });
 
 test('GitHub desktop update checks select host-specific links, skip Store builds, and reject drafts/prereleases/invalid tags', async () => {
