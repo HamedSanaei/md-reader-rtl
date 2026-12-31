@@ -180,6 +180,22 @@ jobs:
             "desktop/release/MdReaderRTL-${version}-linux-x64.pacman" \
             release/linux-assets
           node scripts/desktop-release-assets.js verify-linux release/linux-assets --inspect
+      - name: Install, launch, upgrade and remove the staged Debian and Arch packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          docker run --rm --security-opt seccomp=unconfined \
+            -v "$PWD/release/linux-assets:/pkg:ro" \
+            -v "$PWD/desktop/scripts:/scripts:ro" \
+            debian:bookworm \
+            bash /scripts/verify-linux-deb.sh "/pkg/MdReaderRTL-${version}-linux-x64.deb" "$version"
+          docker run --rm --security-opt seccomp=unconfined \
+            -v "$PWD/release/linux-assets:/pkg:ro" \
+            -v "$PWD/desktop/scripts:/scripts:ro" \
+            archlinux:latest \
+            bash /scripts/verify-linux-arch.sh "/pkg/MdReaderRTL-${version}-linux-x64.pacman" "$version"
+          node scripts/desktop-release-assets.js verify-linux release/linux-assets
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: md-reader-rtl-linux-release

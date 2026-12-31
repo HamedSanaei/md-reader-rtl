@@ -108,6 +108,22 @@ function runPrepareScript(t, { env, ghResponses }) {
   return { status: result.status, stdout: result.stdout || '', stderr: result.stderr || '', outputs };
 }
 
+test('Linux release upload is gated on both container checks of the staged packages', () => {
+  const job = RELEASE_YML.split('  package-linux:')[1].split('  release:')[0];
+  const inspect = job.indexOf('verify-linux release/linux-assets --inspect');
+  const upload = job.indexOf('uses: actions/upload-artifact@');
+  const recheck = job.lastIndexOf('verify-linux release/linux-assets');
+  assert.ok(inspect >= 0 && inspect < recheck && recheck < upload);
+  const checks = job.slice(inspect, recheck);
+  assert.match(checks, /set -euo pipefail/);
+  for (const [script, ext] of [['deb', 'deb'], ['arch', 'pacman']]) {
+    const invocation = checks.split('docker run').find((part) => part.includes(`/scripts/verify-linux-${script}.sh`));
+    assert.ok(invocation?.includes('$PWD/release/linux-assets:/pkg:ro'));
+    assert.ok(invocation.includes(`/pkg/MdReaderRTL-\${version}-linux-x64.${ext}`));
+  }
+  assert.match(job.slice(upload), /path: release\/linux-assets\//);
+});
+
 test('release.yml and publish.yml enforce explicit require_stable gating, permissions, pinned SHAs, and safe concurrency', () => {
   // release.yml gates auto-publish strictly on validated stable tag push after release job succeeds
   // and passes explicit require_stable: true.

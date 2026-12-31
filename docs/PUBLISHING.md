@@ -58,7 +58,7 @@ For direct EXE distribution, configure authorized code-signing credentials in re
 
 Pushing a validated stable `vX.Y.Z` tag on an approved `main` commit runs **Package release** (`.github/workflows/release.yml`), which executes:
 
-1. Full CI validation (`validate`), Ubuntu VSIX packaging (`package`), Windows desktop packaging (`package-desktop`), and Linux desktop packaging (`package-linux`).
+1. Full CI validation (`validate`), Ubuntu VSIX packaging (`package`), Windows desktop packaging (`package-desktop`), and Linux desktop packaging (`package-linux`). Before upload, `package-linux` runs the Debian and Arch install, launch, upgrade and removal checks against its own staged packages in clean containers, then verifies their checksums again.
 2. Combined asset verification and GitHub Release creation (`release`), producing the validated channel (`stable`) and exact versioned VSIX SHA-256 digest.
 3. Automatic Visual Studio Marketplace publication (`publish-marketplace`), which calls `.github/workflows/publish.yml` via `workflow_call` with the exact tag, `target: marketplace`, `expected_sha256`, and `require_stable: true`.
 
