@@ -289,6 +289,7 @@ async function publishVerifiedPackage({
       version,
       sha256,
       listingVisible: true,
+      listingVerified: true,
     };
   }
   if (existing.status === 'exists-unverified') {
@@ -299,6 +300,7 @@ async function publishVerifiedPackage({
       version,
       sha256,
       listingVisible: true,
+      listingVerified: false,
     };
   }
 
@@ -342,15 +344,28 @@ async function publishVerifiedPackage({
   }
 
   let listingVisible = false;
+  let listingVerified = false;
   let listingNote = 'Published package uploaded; public registry listing may take several minutes to propagate.';
+  let after = null;
   try {
-    const after = await inspectRegistryVersion({ target, version, runCommand, fetchResponse });
-    if (after.status === 'exists-with-digest' || after.status === 'exists-unverified') {
-      listingVisible = true;
-      listingNote = `Public listing reports ${EXTENSION_ID}@${version}.`;
-    }
+    after = await inspectRegistryVersion({ target, version, runCommand, fetchResponse });
   } catch (error) {
-    listingNote = `Upload succeeded, but immediate post-publish listing check was inconclusive (${error.message}). Verify the public listing after Marketplace processing completes.`;
+    listingNote = `Upload succeeded, but immediate post-publish listing check was inconclusive (${error.message}). Verify the public listing after registry processing completes.`;
+  }
+
+  if (after?.status === 'exists-with-digest') {
+    if (after.sha256 !== sha256) {
+      throw new Error(
+        `Post-publish integrity mismatch for ${EXTENSION_ID}@${version} on ${target}: registry reported SHA-256 ${after.sha256}, expected uploaded VSIX ${sha256}`
+      );
+    }
+    listingVisible = true;
+    listingVerified = true;
+    listingNote = `Public listing reports ${EXTENSION_ID}@${version} with matching SHA-256.`;
+  } else if (after?.status === 'exists-unverified') {
+    listingVisible = true;
+    listingVerified = false;
+    listingNote = `Public listing reports ${EXTENSION_ID}@${version}, but registry metadata does not expose SHA-256 byte-equivalence proof (unverified).`;
   }
 
   return {
@@ -361,6 +376,7 @@ async function publishVerifiedPackage({
     version,
     sha256,
     listingVisible,
+    listingVerified,
     listingNote,
   };
 }
@@ -373,13 +389,18 @@ function formatStepSummary({ tag, result }) {
   ];
   if (result.status === 'published') {
     lines.push(`- **Registry upload:** Succeeded via \`${result.authMode}\`.`);
-    lines.push(`- **Public listing availability:** ${result.listingVisible ? 'Visible' : 'Processing / pending propagation'} — ${result.listingNote}`);
+    const availability = !result.listingVisible
+      ? 'Processing / pending propagation'
+      : result.listingVerified
+        ? 'Visible (SHA-256 verified)'
+        : 'Visible (byte-equivalence unverified)';
+    lines.push(`- **Public listing availability:** ${availability} — ${result.listingNote}`);
   } else if (result.status === 'already-published-verified') {
     lines.push(`- **Registry upload:** Skipped — exact version \`${result.version}\` is already published with matching SHA-256.`);
-    lines.push(`- **Public listing availability:** Visible (\`${EXTENSION_ID}@${result.version}\`).`);
+    lines.push(`- **Public listing availability:** Visible (SHA-256 verified) (\`${EXTENSION_ID}@${result.version}\`).`);
   } else if (result.status === 'already-published-unverified') {
     lines.push(`- **Registry upload:** Skipped — version \`${result.version}\` already exists on ${registryLabel}, but registry metadata does not expose byte-equivalent SHA-256 proof. **Maintainer verification is required.**`);
-    lines.push(`- **Public listing availability:** Existing version \`${result.version}\` detected on ${registryLabel}.`);
+    lines.push(`- **Public listing availability:** Existing version \`${result.version}\` detected on ${registryLabel} (byte-equivalence unverified).`);
   }
   return lines.join('\n') + '\n';
 }
@@ -409,30 +430,38 @@ function writeSummary(markdown) {
   }
 }
 
+function parseRequireStableFlag(value) {
+  assert.ok(
+    value === 'true' || value === 'false',
+    `require_stable flag must be "true" or "false", got ${JSON.stringify(value)}`
+  );
+  return value === 'true';
+}
+
 async function runCli(argv) {
   const [command, ...args] = argv;
   if (command === 'verify') {
-    const [directory, tag, expectedSha256 = '', requireStableFlag = 'false'] = args;
+    const [directory, tag, expectedSha256 = '', requireStableFlag] = args;
     const { version: packageVersion } = require('../package.json');
     const verified = verifyDownloadedVsix({
       directory,
       tag,
       expectedSha256,
       packageVersion,
-      requireStable: requireStableFlag === 'true',
+      requireStable: parseRequireStableFlag(requireStableFlag),
     });
     console.log(JSON.stringify(verified));
     return;
   }
   if (command === 'publish') {
-    const [target, directory, tag, expectedSha256 = '', requireStableFlag = 'false'] = args;
+    const [target, directory, tag, expectedSha256 = '', requireStableFlag] = args;
     const { version: packageVersion } = require('../package.json');
     const verified = verifyDownloadedVsix({
       directory,
       tag,
       expectedSha256,
       packageVersion,
-      requireStable: requireStableFlag === 'true',
+      requireStable: parseRequireStableFlag(requireStableFlag),
     });
     const result = await publishVerifiedPackage({
       target,
