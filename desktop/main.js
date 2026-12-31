@@ -95,7 +95,7 @@ function broadcast(payload) {
   }
 }
 
-async function runDesktopUpdateCheck({ manual = false, fetchImpl } = {}) {
+async function runDesktopUpdateCheck({ manual = false, target, fetchImpl } = {}) {
   if (!configStore) return null;
   if (!manual) {
     if (startupUpdateChecked || process.env.MD_READER_DISABLE_UPDATE_CHECK === '1') return null;
@@ -116,10 +116,7 @@ async function runDesktopUpdateCheck({ manual = false, fetchImpl } = {}) {
   });
 
   if (result.status === 'managed') {
-    if (manual) {
-      const target = [...windows.values()][0];
-      if (target) send(target, { type: 'status', value: desktopLocale().t('updateStoreManaged'), visible: true });
-    }
+    if (manual) send(target, { type: 'status', value: desktopLocale().t('updateStoreManaged'), visible: true });
     return result;
   }
 
@@ -135,23 +132,17 @@ async function runDesktopUpdateCheck({ manual = false, fetchImpl } = {}) {
   }
 
   if (result.status === 'error') {
-    if (manual) {
-      const target = [...windows.values()][0];
-      if (target) send(target, { type: 'status', value: desktopLocale().t('updateFailed'), visible: true });
-    }
+    if (manual) send(target, { type: 'status', value: desktopLocale().t('updateFailed'), visible: true });
     return result;
   }
 
   if (result.status === 'up-to-date' || result.status === 'ignored') {
     if (manual) {
-      const target = [...windows.values()][0];
-      if (target) {
-        send(target, {
-          type: 'status',
-          value: desktopLocale().t('updateUpToDate').replace('{current}', currentVersion),
-          visible: true,
-        });
-      }
+      send(target, {
+        type: 'status',
+        value: desktopLocale().t('updateUpToDate').replace('{current}', currentVersion),
+        visible: true,
+      });
     }
     return result;
   }
@@ -1155,8 +1146,7 @@ function redoAccelerator(platform = process.platform) {
 
 function buildMenu() {
   const { t } = desktopLocale();
-  const activeState = () => {
-    const focused = BrowserWindow.getFocusedWindow();
+  const activeState = (focused = BrowserWindow.getFocusedWindow()) => {
     if (!focused) return null;
     for (const entry of windows.values()) if (entry.window === focused) return entry;
     return null;
@@ -1290,7 +1280,7 @@ function buildMenu() {
       submenu: [
         {
           label: t('checkForUpdatesMenu'),
-          click: () => { void runDesktopUpdateCheck({ manual: true }).catch(() => {}); },
+          click: (_item, win) => { void runDesktopUpdateCheck({ manual: true, target: activeState(win) }).catch(() => {}); },
         },
         { type: 'separator' },
         {

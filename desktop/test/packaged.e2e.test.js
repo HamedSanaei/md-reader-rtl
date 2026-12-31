@@ -29,6 +29,36 @@ async function launchPackaged(args, userDataDir) {
   return { app, page, launchStart: t0 };
 }
 
+test('manual update status stays in the invoking window with automatic checks disabled', { timeout: 45_000 }, async () => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-update-windows-'));
+  fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({ language: 'en', checkForUpdates: false }));
+  const { app, page: first } = await launchPackaged([], profile);
+  try {
+    await first.locator('#empty-state').waitFor();
+    const [second] = await Promise.all([
+      app.waitForEvent('window'),
+      app.evaluate(({ Menu }) => {
+        Menu.getApplicationMenu().items[0].submenu.items.find((item) => item.label === 'New Window').click();
+      }),
+    ]);
+    await second.locator('#empty-state').waitFor();
+    const win = await app.browserWindow(second);
+    await win.evaluate((window) => window.focus());
+    await second.waitForFunction(() => document.hasFocus());
+    const initialStatus = await first.locator('#reader-status').textContent();
+    await app.evaluate(({ app, BrowserWindow, Menu }) => {
+      globalThis.fetch = async () => Response.json({ tag_name: 'v' + app.getVersion() });
+      const help = Menu.getApplicationMenu().items.find((item) => item.label.replace('&', '') === 'Help');
+      help.submenu.items.find((item) => item.label === 'Check for Updates').click({}, BrowserWindow.getFocusedWindow());
+    });
+    await second.locator('#reader-status').filter({ hasText: 'is up to date' }).waitFor();
+    assert.equal(await first.locator('#reader-status').textContent(), initialStatus);
+  } finally {
+    await app.close();
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
 test('packaged editor previews drafts, guards navigation, and protects an external write', { timeout: 65_000 }, async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-edit-e2e-'));
   const file = path.join(tmp, 'start.md');
