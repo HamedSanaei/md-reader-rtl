@@ -1047,10 +1047,10 @@ function buildMenu() {
           accelerator: 'CmdOrCtrl+Shift+S',
           click: () => { const st = activeState(); if (st?.editSession) send(st, { type: 'editorIntent', action: 'editorSaveAs' }); },
         },
-        {
+        ...(process.platform === 'win32' ? [{
           label: t('editNotepad'),
           click: () => { const st = activeState(); if (st) openExternalEditor(st); },
-        },
+        }] : []),
         {
           label: t('reveal'),
           click: () => {

@@ -88,3 +88,88 @@ jobs:
           name: md-reader-rtl-desktop-windows
           path: release/desktop-check/
           if-no-files-found: error
+
+  desktop-linux:
+    name: Desktop Linux (x64 Build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix desktop
+      - run: npm audit --prefix desktop --audit-level=high
+      - name: Verify desktop manifest version matches root
+        shell: bash
+        run: |
+          set -euo pipefail
+          root_version=$(node -p 'require("./package.json").version')
+          desktop_version=$(node -p 'require("./desktop/package.json").version')
+          test "$root_version" = "$desktop_version"
+      - run: npm test --prefix desktop
+      - run: npm run build:linux --prefix desktop
+      - name: Stage and verify Linux packages and metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          node scripts/desktop-release-assets.js prepare-linux \
+            "desktop/release/MdReaderRTL-${version}-linux-x64.deb" \
+            "desktop/release/MdReaderRTL-${version}-linux-x64.pacman" \
+            release/linux-check
+          node scripts/desktop-release-assets.js verify-linux release/linux-check --inspect
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: md-reader-rtl-desktop-linux
+          path: release/linux-check/
+          if-no-files-found: error
+
+  desktop-linux-deb:
+    name: Desktop Linux (Debian/Ubuntu)
+    needs: [desktop-linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: md-reader-rtl-desktop-linux
+          path: release/linux-check
+      - name: Clean install, launch, upgrade, and uninstall .deb in Debian container
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          docker run --rm --security-opt seccomp=unconfined \
+            -v "$PWD/release/linux-check:/pkg:ro" \
+            -v "$PWD/desktop/scripts:/scripts:ro" \
+            debian:bookworm \
+            bash /scripts/verify-linux-deb.sh "/pkg/MdReaderRTL-${version}-linux-x64.deb" "$version"
+
+  desktop-linux-arch:
+    name: Desktop Linux (Arch Linux)
+    needs: [desktop-linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: md-reader-rtl-desktop-linux
+          path: release/linux-check
+      - name: Clean install, launch, upgrade, and uninstall pacman package in Arch container
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          docker run --rm --security-opt seccomp=unconfined \
+            -v "$PWD/release/linux-check:/pkg:ro" \
+            -v "$PWD/desktop/scripts:/scripts:ro" \
+            archlinux:latest \
+            bash /scripts/verify-linux-arch.sh "/pkg/MdReaderRTL-${version}-linux-x64.pacman" "$version"
