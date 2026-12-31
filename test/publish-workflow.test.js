@@ -693,9 +693,19 @@ test('post-publication registry digest check verifies matching digests, fails on
 });
 
 test('Marketplace README is VS Code extension-focused without standalone app promotion while GitHub-only docs stay separate', () => {
-  assert.match(README, /https:\/\/github\.com\/HamedSanaei\/md-reader-rtl\b/);
+  assert.match(README, /https:\/\/github\.com\/HamedSanaei\/md-reader-rtl(?=[)\s]|$)/);
   assert.match(README, /https:\/\/marketplace\.visualstudio\.com\/items\?itemName=HamedSanaei\.md-reader-rtl-hs\b/);
+  assert.match(README, /https:\/\/github\.com\/HamedSanaei\/md-reader-rtl\/releases\/latest\/download\/md-reader-rtl-hs-latest\.vsix(?=[)\s]|$)/);
+  assert.match(README, /https:\/\/github\.com\/HamedSanaei\/md-reader-rtl\/releases\/latest\/download\/md-reader-rtl-hs-latest\.vsix\.sha256(?=[)\s]|$)/);
   assert.match(README, /Install from VSIX/);
+  for (const [releaseUrl] of README.matchAll(/https:\/\/github\.com\/HamedSanaei\/md-reader-rtl\/releases[^\s)>]*/gi)) {
+    assert.match(
+      releaseUrl,
+      /^https:\/\/github\.com\/HamedSanaei\/md-reader-rtl\/releases\/(?:latest\/download|download\/v[^/\s]+)\/md-reader-rtl-hs-[^/\s]+\.vsix(?:\.sha256)?$/,
+      `README must not link to generic GitHub Releases pages: ${releaseUrl}`
+    );
+  }
+  assert.doesNotMatch(README, /USER_GUIDE\.md/i);
   assert.doesNotMatch(README, /\.exe\b/i);
   assert.doesNotMatch(README, /MdReaderRTL-/i);
   assert.doesNotMatch(README, /Standalone Windows app/i);

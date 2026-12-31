@@ -2,7 +2,7 @@
 
 A Visual Studio Code Markdown reader and editor for Persian, Arabic, English, and mixed-direction technical documents. It renders Mermaid diagrams and KaTeX equations locally and keeps code, tables, and prose readable in RTL documents.
 
-**Source code & documentation:** [github.com/HamedSanaei/md-reader-rtl](https://github.com/HamedSanaei/md-reader-rtl) · [Releases](https://github.com/HamedSanaei/md-reader-rtl/releases) · [Issues](https://github.com/HamedSanaei/md-reader-rtl/issues)
+**Source code & documentation:** [github.com/HamedSanaei/md-reader-rtl](https://github.com/HamedSanaei/md-reader-rtl) · [Issues](https://github.com/HamedSanaei/md-reader-rtl/issues)
 
 | Light | Dark |
 | --- | --- |
@@ -12,7 +12,7 @@ A Visual Studio Code Markdown reader and editor for Persian, Arabic, English, an
 
 Use desktop Visual Studio Code 1.90 or later. [Install from Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=HamedSanaei.md-reader-rtl-hs) to receive updates through VS Code when auto-update is enabled.
 
-For manual installation, download the [latest stable VSIX](https://github.com/HamedSanaei/md-reader-rtl/releases/latest/download/md-reader-rtl-hs-latest.vsix) ([SHA-256 checksum](https://github.com/HamedSanaei/md-reader-rtl/releases/latest/download/md-reader-rtl-hs-latest.vsix.sha256)) or choose a specific version from [GitHub Releases](https://github.com/HamedSanaei/md-reader-rtl/releases). Select **Extensions → … → Install from VSIX** and choose the downloaded file. You can also run:
+For manual installation, download the [latest stable VSIX](https://github.com/HamedSanaei/md-reader-rtl/releases/latest/download/md-reader-rtl-hs-latest.vsix) ([SHA-256 checksum](https://github.com/HamedSanaei/md-reader-rtl/releases/latest/download/md-reader-rtl-hs-latest.vsix.sha256)). Select **Extensions → … → Install from VSIX** and choose the downloaded file. You can also run:
 
 ```sh
 code --install-extension md-reader-rtl-hs-latest.vsix
@@ -36,9 +36,7 @@ Open a `.md` or `.markdown` file, or run **Md Reader RTL: Open in Viewer** from 
 - Jump between headings with **Outline**. Use **Find** to search in Persian, Arabic, and English.
 - Select **Print** to print or save a local PDF via your browser with preserved fonts, direction, images, math, and diagrams.
 
-[Persian reader screenshot](media/screenshots/reader-fa.png) · [English settings screenshot](media/screenshots/settings-en.png)
-
-[User guide](docs/USER_GUIDE.md) · [Markdown syntax](docs/MARKDOWN.md) · [Settings](docs/USER_GUIDE.md#settings) · [Troubleshooting](docs/USER_GUIDE.md#troubleshooting)
+[Persian reader screenshot](media/screenshots/reader-fa.png) · [English settings screenshot](media/screenshots/settings-en.png) · [Markdown syntax](docs/MARKDOWN.md)
 
 ## Development
 
