@@ -46,8 +46,53 @@ For direct EXE distribution, configure authorized code-signing credentials in re
 
 ## Visual Studio Marketplace and Open VSX
 
-- **Visual Studio Marketplace**: Register a Trusted Publishing policy for publisher `HamedSanaei`, owner `HamedSanaei`, repository `md-reader-rtl`, workflow `publish.yml`, and environment `marketplace` (or configure `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_CLIENT_SECRET` in `marketplace`). Dispatch **Publish extension** with the validated release tag and target `marketplace`.
-- **Open VSX**: Store `OVSX_PAT` in the `open-vsx` GitHub environment and dispatch **Publish extension** with target `open-vsx`.
+### One-tag stable Marketplace release
+
+Pushing a validated stable `vX.Y.Z` tag on an approved `main` commit runs **Package release** (`.github/workflows/release.yml`), which executes:
+
+1. Full CI validation (`validate`), Ubuntu VSIX packaging (`package`), and Windows desktop packaging (`package-desktop`).
+2. Combined asset verification and GitHub Release creation (`release`), producing the validated channel (`stable`) and exact versioned VSIX SHA-256 digest.
+3. Automatic Visual Studio Marketplace publication (`publish-marketplace`), which calls `.github/workflows/publish.yml` via `workflow_call` with the exact tag, `target: marketplace`, `expected_sha256`, and `require_stable: true`.
+
+Automatic publication **never** runs on ordinary branch pushes, pull requests, manual **Package release** dry runs (`workflow_dispatch`), prerelease tags (for example `v1.0.0-rc.1`), mismatched/unmerged tags, or when any validation/packaging/release job fails. Prereleases remain GitHub Releases only. Open VSX remains manual, and Microsoft Store submission remains a separate process.
+
+### One-time credential, environment, and tag protection setup
+
+Before expecting unattended Marketplace publication on the next real stable release, an authorized repository maintainer must configure and verify:
+
+- **GitHub tag protection**: Protect `v*.*.*` tags so only authorized maintainers can create release tags pointing to approved `main` commits.
+- **GitHub `marketplace` environment**:
+  - Restrict deployment branches/tags to trusted release tags (`v*.*.*`) and never expose publishing credentials to pull request or build workflows.
+  - Per-release manual approval: unattended publication requires no per-release required reviewers on the `marketplace` environment. Only remove required reviewers if the repository owner intentionally chooses unattended tag-driven publishing; otherwise the `publish` job will pause awaiting approval.
+- **Visual Studio Marketplace authentication (OIDC preferred)**:
+  - Register a Marketplace **Trusted Publishing** policy for publisher `HamedSanaei` (`HamedSanaei.md-reader-rtl-hs`), owner `HamedSanaei`, repository `md-reader-rtl`, and environment `marketplace`.
+  - **Reusable workflow identity note**: GitHub OIDC tokens issued inside a reusable workflow carry both the caller (`release.yml`) and called (`publish.yml`) workflow claims (`workflow_ref` / `job_workflow_ref`). Verify which workflow filename Visual Studio Marketplace's Trusted Publishing policy validates for reusable workflows (`release.yml` vs `publish.yml`) and register the exact matching policy (do not broaden trust to arbitrary branches or pull requests). Live Marketplace OIDC policy matching must be verified on an actual authorized release.
+  - **Azure credential fallback**: If using Entra ID instead of OIDC, configure `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` (variables) and `AZURE_CLIENT_SECRET` (secret) **inside the `marketplace` environment** (not as repository-level secrets, because `release.yml` intentionally does not pass `secrets: inherit`).
+- **Open VSX (manual)**: Store `OVSX_PAT` in the `open-vsx` GitHub environment and dispatch **Publish extension** with the existing validated release tag and target `open-vsx`.
+
+### Verification, workflow inputs, status reporting, and safe recovery
+
+`.github/workflows/publish.yml` accepts explicit typed inputs on both triggers and never infers stable/prerelease policy from `github.event_name`:
+
+- `tag` (`string`, required): Existing GitHub release tag (for example `v0.3.0`).
+- `target` (`choice` / `string`, required): Allowed registry (`marketplace` or `open-vsx`).
+- `expected_sha256` (`string`, optional): Verified SHA-256 hex digest of the versioned VSIX from the `release` job (passed automatically by `release.yml`).
+- `require_stable` (`boolean`): **Required** on `workflow_call` (`release.yml` passes `require_stable: true`), and optional with **default `true`** on `workflow_dispatch`. Uncheck `require_stable` on manual dispatch only for intentional manual prerelease publication (for example to Open VSX). When `require_stable` is `true`, both SemVer prerelease tags and GitHub releases with `isPrerelease == true` are rejected.
+
+Before requesting credentials or checking out tag code, `publish.yml` verifies via the GitHub API that `require_stable` is explicitly `"true"` or `"false"`, the target is allowed, the tag resolves to a commit that is an ancestor of `main`, the GitHub release is published (not a draft, and non-prerelease whenever `require_stable` is `true`), and the exact versioned VSIX and `.sha256` assets exist. The `publish` job then checks out that exact resolved commit SHA with `persist-credentials: false`, downloads the exact versioned VSIX and `.sha256` from the GitHub release, verifies canonical checksum filename/digest equality, matches the release job's `expected_sha256` candidate digest, and runs `scripts/check-vsix.js` without rebuilding.
+
+Status is reported separately in the workflow summary for:
+
+1. **GitHub Release**: tag, channel, and verified versioned VSIX SHA-256.
+2. **Registry upload**: `published`, `already-published-verified` (matching registry SHA-256), or `already-published-unverified` (version already listed without byte-equivalent registry digest proof, flagging maintainer verification rather than masking a mismatch).
+3. **Public listing availability and post-publish digest verification**: if the post-publish registry metadata exposes a SHA-256 digest, it must exactly match the uploaded VSIX SHA-256 (any mismatch fails the job with an integrity error); if the registry does not expose a digest, the listing is reported as visible with byte-equivalence unverified; if not yet visible, Marketplace processing can take several minutes after a successful upload—confirm the public listing shows the new semantic version after processing completes.
+
+If Marketplace publication fails while the GitHub Release already succeeded, **do not delete or recreate the tag or GitHub Release**:
+
+- Re-run only the failed `publish-marketplace` job from the **Package release** workflow run (the `release` job is not re-executed), **or**
+- Manually dispatch **Publish extension** (`.github/workflows/publish.yml`) with the existing validated tag (for example `v0.3.0`) and target `marketplace`.
+
+Concurrent attempts for the same registry and version are serialized with `cancel-in-progress: false`, and existing exact versions are detected explicitly before invoking `vsce publish` or `ovsx publish`.
 
 ## Microsoft Store submission
 

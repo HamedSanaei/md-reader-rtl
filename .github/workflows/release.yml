@@ -142,8 +142,14 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      channel: ${{ steps.create-release.outputs.channel }}
+      version: ${{ steps.create-release.outputs.version }}
+      vsix_sha256: ${{ steps.create-release.outputs.vsix_sha256 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: md-reader-rtl-hs-release
@@ -153,12 +159,16 @@ jobs:
           name: md-reader-rtl-desktop-release
           path: release/assets
       - name: Create GitHub release
+        id: create-release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
+          set -euo pipefail
           version=$(node -p 'require("./package.json").version')
           channel=$(node scripts/desktop-release-assets.js verify-release release/assets)
+          meta=$(node scripts/publish-extension.js release-output release/assets)
+          vsix_sha256=$(node -e 'const m = JSON.parse(process.argv[1]); if (m.channel !== process.argv[2] || m.version !== process.argv[3]) process.exit(1); console.log(m.vsixSha256);' "$meta" "$channel" "$version")
           args=(--verify-tag --generate-notes --title "Md Reader RTL $version")
           if [[ "$channel" == prerelease ]]; then
             args+=(--prerelease --latest=false)
@@ -166,3 +176,32 @@ jobs:
             args+=(--latest)
           fi
           gh release create "$GITHUB_REF_NAME" release/assets/* "${args[@]}"
+          {
+            echo "channel=$channel"
+            echo "version=$version"
+            echo "vsix_sha256=$vsix_sha256"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### GitHub Release status"
+            echo "- **Tag:** \`$GITHUB_REF_NAME\` (\`$channel\`)"
+            echo "- **Versioned VSIX SHA-256:** \`$vsix_sha256\`"
+            echo "- **GitHub Release:** Published."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-marketplace:
+    if: >-
+      github.event_name == 'push' &&
+      github.ref_type == 'tag' &&
+      needs.release.outputs.channel == 'stable' &&
+      needs.release.outputs.version != '' &&
+      github.ref_name == format('v{0}', needs.release.outputs.version)
+    needs: [release]
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      tag: ${{ github.ref_name }}
+      target: marketplace
+      expected_sha256: ${{ needs.release.outputs.vsix_sha256 }}
+      require_stable: true

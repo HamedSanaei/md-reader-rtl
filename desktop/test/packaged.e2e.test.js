@@ -959,3 +959,89 @@ test('packaged Visual fallback preserves recovery on copy failure, bounds oversi
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
 });
+
+test('packaged desktop supports cross-block Visual Undo/Redo via shortcuts and toolbar while preserving CRLF and BOM', { timeout: 65_000 }, async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-visual-undo-e2e-'));
+  const file = path.join(tmp, 'undo.md');
+  const original = '\uFEFF# عنوان\r\n\r\nپاراگراف کلید\u200cواژه\r\n\r\nSecond paragraph\r\n\r\n~~~mermaid\r\nflowchart TD\r\n  A --> B\r\n~~~\r\n';
+  fs.writeFileSync(file, original, 'utf8');
+  let app;
+  try {
+    const launched = await launchPackaged([file], path.join(tmp, 'profile'));
+    app = launched.app;
+    const { page } = launched;
+    await page.locator('#content h1', { hasText: 'عنوان' }).waitFor();
+
+    // Verify platform-aligned Edit menu Redo accelerator (Ctrl+Y on Windows/Linux, Cmd+Shift+Z on macOS).
+    const editAccelerators = await app.evaluate(({ Menu }) => {
+      const editMenu = Menu.getApplicationMenu().items[1].submenu;
+      return editMenu.items.slice(0, 2).map((item) => ({ label: item.label, accelerator: item.accelerator }));
+    });
+    assert.equal(editAccelerators[0].accelerator, 'CmdOrCtrl+Z');
+    assert.equal(editAccelerators[1].accelerator, process.platform === 'darwin' ? 'Cmd+Shift+Z' : 'Ctrl+Y');
+    const mainSource = fs.readFileSync(path.join(desktopRoot, 'main.js'), 'utf8');
+    assert.match(mainSource, /platform === 'darwin' \? 'Cmd\+Shift\+Z' : 'Ctrl\+Y'/);
+
+    await page.locator('#visual-mode').click();
+    const prose = page.locator('.ProseMirror');
+    const undoBtn = page.getByRole('button', { name: 'Undo', exact: true });
+    const redoBtn = page.getByRole('button', { name: 'Redo', exact: true });
+    const waitIdle = () => page.locator('#editor-pane[aria-busy="false"]').waitFor();
+
+    // Edit block A
+    await page.locator('#markdown-visual .visual-block p', { hasText: 'پاراگراف' }).click();
+    await prose.waitFor();
+    await prose.press('End');
+    await page.keyboard.insertText(' الف');
+    await waitIdle();
+
+    // Edit block B
+    await page.locator('#markdown-visual .visual-block p', { hasText: 'Second paragraph' }).click();
+    await prose.getByText('Second paragraph').waitFor();
+    await prose.press('End');
+    await page.keyboard.insertText(' beta');
+    await waitIdle();
+
+    // Edit opaque Mermaid block
+    await page.getByRole('button', { name: 'Edit the source of this block' }).click();
+    const opaqueBox = page.locator('#markdown-visual textarea');
+    await opaqueBox.waitFor();
+    await opaqueBox.fill('~~~mermaid\nflowchart TD\n  A --> Z\n~~~');
+    await waitIdle();
+
+    // Undo opaque via Ctrl+Z (through Electron menu -> Visual history), undo B via toolbar, undo A via Ctrl+Z.
+    await page.keyboard.press('Control+z');
+    await waitIdle();
+    assert.match(await opaqueBox.inputValue(), /A --> B/);
+
+    await undoBtn.click();
+    await waitIdle();
+    await page.waitForFunction(() => document.querySelector('.ProseMirror')?.innerText === 'Second paragraph');
+
+    await page.keyboard.press('Control+z');
+    await waitIdle();
+    await page.waitForFunction(() => document.querySelector('.ProseMirror')?.innerText === 'پاراگراف کلید\u200cواژه');
+    assert.equal(await undoBtn.isDisabled(), true);
+
+    // Redo A via Ctrl+Y (Electron Edit menu accelerator), Redo B via Ctrl+Shift+Z (keyboard fallback), Save and verify BOM + CRLF on disk!
+    await page.keyboard.press('Control+y');
+    await waitIdle();
+    await page.waitForFunction(() => document.querySelector('.ProseMirror')?.innerText === 'پاراگراف کلید\u200cواژه الف');
+
+    await page.keyboard.press('Control+Shift+z');
+    await waitIdle();
+    await page.waitForFunction(() => document.querySelector('.ProseMirror')?.innerText === 'Second paragraph beta');
+
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByText('Markdown saved.', { exact: true }).waitFor();
+    const saved = fs.readFileSync(file, 'utf8');
+    assert.equal(
+      saved,
+      original.replace('پاراگراف کلید\u200cواژه', 'پاراگراف کلید\u200cواژه الف').replace('Second paragraph', 'Second paragraph beta')
+    );
+  } finally {
+    await app?.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1 }); }).catch(() => {});
+    await app?.close();
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});

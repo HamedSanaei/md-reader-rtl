@@ -375,6 +375,7 @@ function setDocumentTitle(state, dirty) {
 function detachEditor(state) {
   const session = state.editSession;
   state.editSession = null;
+  state.editMode = 'reader';
   if (session && ![...windows.values()].some((entry) => entry.editSession === session)) {
     clearTimeout(session.previewTimer);
     editSessions.delete(session.file);
@@ -428,7 +429,10 @@ function enterEditor(state, mode) {
       return;
     }
   }
-  if (state.editSession) sendEditor(state, state.editSession, { mode });
+  if (state.editSession) {
+    state.editMode = mode;
+    sendEditor(state, state.editSession, { mode });
+  }
 }
 
 function saveEditor(state) {
@@ -1001,6 +1005,10 @@ function registerIpc() {
   });
 }
 
+function redoAccelerator(platform = process.platform) {
+  return platform === 'darwin' ? 'Cmd+Shift+Z' : 'Ctrl+Y';
+}
+
 function buildMenu() {
   const { t } = desktopLocale();
   const activeState = () => {
@@ -1076,8 +1084,24 @@ function buildMenu() {
     {
       label: t('editMenu'),
       submenu: [
-        { role: 'undo' },
-        { role: 'redo' },
+        {
+          label: t('editorUndo'),
+          accelerator: 'CmdOrCtrl+Z',
+          click: (_item, win) => {
+            const st = activeState();
+            if (st?.editSession && st.editMode === 'visual') send(st, { type: 'editorIntent', action: 'editorUndo' });
+            else win?.webContents.undo();
+          },
+        },
+        {
+          label: t('editorRedo'),
+          accelerator: redoAccelerator(),
+          click: (_item, win) => {
+            const st = activeState();
+            if (st?.editSession && st.editMode === 'visual') send(st, { type: 'editorIntent', action: 'editorRedo' });
+            else win?.webContents.redo();
+          },
+        },
         { role: 'cut' },
         { role: 'copy', label: t('copy') },
         { role: 'paste' },

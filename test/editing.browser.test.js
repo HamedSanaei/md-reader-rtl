@@ -6,6 +6,7 @@ const path = require('node:path');
 const { performance } = require('node:perf_hooks');
 const { test } = require('node:test');
 const { chromium } = require('playwright');
+const { AxeBuilder } = require('@axe-core/playwright');
 const { shell } = require('../src/shell');
 const { applyChange, applicableChange, MAX_VISUAL_LENGTH, MAX_VISUAL_RECOVERY } = require('../src/editing');
 const { render } = require('../src/render');
@@ -965,5 +966,351 @@ test('P1 concurrent native revision preserves unresolved Visual attempt, origina
   await page.keyboard.insertText(' edited');
   await page.waitForFunction(() => document.querySelector('.ProseMirror')?.innerText.includes('Inserted before table edited'));
   assert.match(source, /^Inserted before table edited\n\n/);
+  assert.deepEqual(errors, []);
+});
+
+test('Visual-session cross-block Undo/Redo, grouping, opaque/table/append/delete, conflicts, sync, and accessibility', { timeout: 90_000 }, async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE || undefined, args: ['--no-sandbox'] });
+  t.after(() => browser.close());
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const origin = 'http://127.0.0.1:34916';
+  const root = path.resolve(__dirname, '..');
+  const nonce = 'visual-history-fixture';
+  const session = '4f3d5d1a-b9a8-4f63-91f7-62c229ab4501';
+  const untouchedHeader = [
+    '---\ntitle: "تاریخچه"\n---',
+    '> [!NOTE]\n> Keep alert spacing ',
+    'Math $E=mc^2$ and footnote[^fn].\n\n[^fn]: preserved',
+  ].join('\n\n');
+  const initialDoc = [
+    untouchedHeader,
+    'Block A فارسی کلید\u200cواژه',
+    'Block B English text',
+    '| Col1 | Col2 |\n| --- | --- |\n| one | two |',
+    '~~~mermaid\nflowchart TD\n  A --> B\n~~~',
+  ].join('\n\n') + '\n';
+
+  let source = initialDoc;
+  let revision = 0;
+  let holdEdit = false;
+  let heldEdit = null;
+  let editStillPending = false;
+  let lastAck = null;
+  let saveOutcome = 'saved';
+  let holdSave = false;
+  let heldSave = null;
+  let saved = '';
+  const push = (payload) => page.evaluate((data) => window.sendHost(data), payload);
+  const state = (extra = {}) => ({ type: 'editorState', session, revision, source, dirty: Boolean(revision), ...extra });
+  const preview = (extra = {}) => ({
+    type: 'render', editorAvailable: true, revision, ...render(source), mode: 'auto', fontSize: 17,
+    appearance: 'light', ui: languagePayload('en'), ...extra,
+  });
+
+  await page.exposeFunction('hostMessage', async (message) => {
+    if (message.type === 'ready') await push(preview());
+    if (message.type === 'editorMode') await push(state({ mode: message.value }));
+    if (message.type === 'editorEdit') {
+      assert.equal(applicableChange(source, message.change), true);
+      if (holdEdit) { heldEdit = message; return; }
+      assert.equal(message.revision, revision);
+      source = applyChange(source, message.change);
+      revision++;
+      lastAck = { request: message.request, accepted: true };
+      if (editStillPending) return;
+      await push(state({ request: message.request, accepted: true }));
+      await push(preview());
+    }
+    if (message.type === 'editorSync') {
+      if (message.editRequest) {
+        if (editStillPending) {
+          await push({ type: 'editorSyncStatus', session, editRequest: message.editRequest, state: 'pending' });
+        } else if (lastAck?.request === message.editRequest) {
+          await push(state({ request: lastAck.request, accepted: lastAck.accepted }));
+        }
+      }
+    }
+    if (message.type === 'editorSave') {
+      if (holdSave) { heldSave = message; return; }
+      if (saveOutcome === 'saved') {
+        saved = source;
+        await push(state({ dirty: false }));
+      }
+      await push({ type: 'editorSaveResult', session, request: message.request, result: saveOutcome });
+    }
+  });
+  await page.addInitScript(() => {
+    window.MdReaderHost = {
+      isDesktop: true,
+      postMessage: window.hostMessage,
+      onMessage: (listener) => { window.sendHost = listener; },
+      getState: () => ({}),
+      setState: () => {},
+    };
+  });
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/') {
+      return route.fulfill({ contentType: 'text/html', body: shell({
+        host: 'desktop', css: '/media/viewer.css', js: '/media/viewer.js',
+        navigation: '/media/navigation.js', editor: '/dist/editor.js', nonce,
+        csp: `default-src 'none'; script-src 'nonce-${nonce}' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'`,
+      }) });
+    }
+    const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };
+    return route.fulfill({ contentType: types[path.extname(url.pathname)], body: await fs.readFile(path.join(root, url.pathname.slice(1))) });
+  });
+
+  const undoBtn = page.getByRole('button', { name: 'Undo', exact: true });
+  const redoBtn = page.getByRole('button', { name: 'Redo', exact: true });
+  const prose = page.locator('.ProseMirror');
+  const waitIdle = () => page.locator('#editor-pane[aria-busy="false"]').waitFor();
+  const pasteInto = (locator, text) => locator.evaluate((element, value) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', value);
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, text);
+
+  await page.goto(origin);
+  await page.locator('#content table').waitFor();
+  await page.locator('#visual-mode').click();
+  await page.locator('#markdown-visual .visual-block p', { hasText: 'Block A' }).waitFor();
+  assert.equal(await undoBtn.isDisabled(), true, 'Undo starts disabled');
+  assert.equal(await redoBtn.isDisabled(), true, 'Redo starts disabled');
+  assert.match(await undoBtn.getAttribute('title'), /Ctrl\+Z|Cmd\+Z/);
+  assert.match(await redoBtn.getAttribute('title'), /Ctrl\+Y|Cmd\+Shift\+Z/);
+
+  // 1. Edit block A (mixed RTL/LTR + ZWNJ), edit block B, undo B then A, redo A then B.
+  await page.locator('#markdown-visual .visual-block p', { hasText: 'Block A' }).click();
+  await prose.waitFor();
+  await prose.press('End');
+  await page.keyboard.insertText(' می\u200cنویسم');
+  await waitIdle();
+  const afterA = source;
+  assert.ok(afterA.startsWith(untouchedHeader));
+  assert.match(afterA, /Block A فارسی کلید\u200cواژه می\u200cنویسم/);
+
+  await page.locator('#markdown-visual .visual-block p', { hasText: 'Block B' }).click();
+  await prose.getByText('Block B').waitFor();
+  await prose.press('End');
+  await page.keyboard.insertText(' updated');
+  await waitIdle();
+  const afterB = source;
+  assert.match(afterB, /Block B English text updated/);
+
+  // Undo B via toolbar -> restores Block B while keeping Block A edit.
+  await undoBtn.click();
+  await waitIdle();
+  assert.equal(source, afterA);
+  assert.equal(await redoBtn.isDisabled(), false);
+
+  // Undo A via Visual-focused Ctrl+Z shortcut -> restores exact initialDoc.
+  await prose.press('Control+z');
+  await waitIdle();
+  assert.equal(source, initialDoc);
+  assert.equal(await undoBtn.isDisabled(), true);
+
+  // Redo A via Ctrl+Y, then Redo B via Ctrl+Shift+Z.
+  await prose.press('Control+y');
+  await waitIdle();
+  assert.equal(source, afterA);
+  await prose.press('Control+Shift+z');
+  await waitIdle();
+  assert.equal(source, afterB);
+  assert.equal(await redoBtn.isDisabled(), true);
+
+  // 2. New edit after undo clears Redo; formatting & paste create separate groups; IME is one atomic group.
+  await undoBtn.click();
+  await waitIdle();
+  assert.equal(source, afterA);
+  assert.equal(await redoBtn.isDisabled(), false);
+  await page.locator('#markdown-visual .visual-block p', { hasText: 'Block B' }).click();
+  await prose.press('Control+a');
+  await page.getByRole('button', { name: 'Bold', exact: true }).click();
+  await waitIdle();
+  assert.equal(await redoBtn.isDisabled(), true, 'new accepted edit after undo clears redo');
+  assert.equal(await page.getByRole('button', { name: 'Bold', exact: true }).getAttribute('aria-pressed'), 'true');
+  const afterBold = source;
+  assert.match(afterBold, /\*\*Block B English text\*\*/);
+
+  // Paste creates a separate group from Bold.
+  await prose.press('End');
+  await pasteInto(prose, ' pasted');
+  await waitIdle();
+  assert.match(source, /pasted/);
+  await undoBtn.click();
+  await waitIdle();
+  assert.equal(source, afterBold);
+
+  // IME composition disables Undo while composing and commits as one atomic group on compositionend.
+  await prose.dispatchEvent('compositionstart');
+  assert.equal(await undoBtn.isDisabled(), true, 'Undo disabled during IME composition');
+  await prose.evaluate((el) => {
+    const p = el.querySelector('p');
+    if (p) p.append(document.createTextNode(' سلام'));
+  });
+  await prose.dispatchEvent('compositionend');
+  await page.waitForTimeout(80);
+  await waitIdle();
+  assert.match(source, /سلام/);
+  await undoBtn.click();
+  await waitIdle();
+  assert.equal(source, afterBold);
+
+  // 3. Table edit, opaque Mermaid edit, append block, and delete block all undo/redo cleanly across blocks.
+  await page.locator('#markdown-visual .visual-block td').first().click();
+  await prose.locator('table').waitFor();
+  const beforeTable = source;
+  await page.getByRole('button', { name: 'Add column', exact: true }).click();
+  await waitIdle();
+  assert.notEqual(source, beforeTable);
+
+  await page.getByRole('button', { name: 'Edit the source of this block' }).last().click();
+  const opaqueBox = page.locator('#markdown-visual textarea');
+  await opaqueBox.waitFor();
+  const beforeOpaque = source;
+  await opaqueBox.fill('~~~mermaid\nflowchart TD\n  A --> C\n~~~');
+  await waitIdle();
+  assert.match(source, /A --> C/);
+
+  await page.getByRole('button', { name: 'Add a block', exact: true }).click();
+  await prose.waitFor();
+  const beforeAppend = source;
+  await page.keyboard.insertText('Appended فارسی');
+  await waitIdle();
+  assert.match(source, /Appended فارسی/);
+
+  // Delete Block A completely
+  await page.locator('#markdown-visual .visual-block p', { hasText: 'Block A' }).click();
+  await prose.press('Control+a');
+  const beforeDelete = source;
+  await prose.press('Backspace');
+  await waitIdle();
+  assert.doesNotMatch(source, /Block A/);
+
+  // Undo delete -> undo append -> undo opaque -> undo table (back to afterBold)
+  await undoBtn.click();
+  await waitIdle();
+  assert.equal(source, beforeDelete);
+
+  await undoBtn.click();
+  await waitIdle();
+  assert.equal(source, beforeAppend);
+
+  // Non-Latin Persian layout Ctrl+Z (key='ظ', code='KeyZ') works in Visual!
+  await page.locator('#markdown-visual').dispatchEvent('keydown', { key: 'ظ', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true });
+  await waitIdle();
+  assert.equal(source, beforeOpaque);
+
+  await undoBtn.click();
+  await waitIdle();
+  assert.equal(source, beforeTable);
+
+  // Redo table + opaque
+  await redoBtn.click();
+  await waitIdle();
+  assert.equal(source, beforeOpaque);
+  await redoBtn.click();
+  await waitIdle();
+  assert.equal(source, beforeAppend);
+  assert.ok(source.startsWith(untouchedHeader));
+
+  // 4. Rejected unrepresentable model edit uses local ProseMirror recovery WITHOUT double-undoing accepted history!
+  await page.locator('#markdown-visual .visual-block td').first().click();
+  await prose.locator('table').waitFor();
+  const acceptedBeforeRejected = source;
+  await pasteInto(prose, '\nBADMULTILINE');
+  await page.getByRole('button', { name: 'Load current text', exact: true }).waitFor();
+  assert.equal(source, acceptedBeforeRejected);
+  assert.equal(await undoBtn.isDisabled(), false, 'Undo stays enabled to recover rejected model');
+  assert.equal(await redoBtn.isDisabled(), true, 'Redo disabled while blocked');
+  // First Undo recovers ONLY the rejected paste (accepted source unchanged!).
+  await undoBtn.click();
+  await page.getByRole('button', { name: 'Load current text', exact: true }).waitFor({ state: 'hidden' });
+  assert.equal(source, acceptedBeforeRejected, 'local recovery undo must NOT double-undo accepted history');
+  // Second Undo now undoes the prior accepted edit (opaque Mermaid change)!
+  await undoBtn.click();
+  await waitIdle();
+  assert.equal(source, beforeOpaque);
+
+  // 5. Save & Save failure preserve history; Undo disabled while inflight, saving, or frozen.
+  saveOutcome = 'failed';
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByText('Could not save. The draft is still open.', { exact: true }).waitFor();
+  assert.equal(await undoBtn.isDisabled(), false, 'failed save must keep Visual history');
+
+  saveOutcome = 'saved';
+  holdSave = true;
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  assert.equal(await undoBtn.isDisabled(), true, 'Undo disabled while saving');
+  holdSave = false;
+  saved = source;
+  await push(state({ dirty: false }));
+  await push({ type: 'editorSaveResult', session, request: heldSave.request, result: 'saved' });
+  await page.getByText('Markdown saved.', { exact: true }).waitFor();
+  assert.equal(saved, source);
+  assert.equal(await undoBtn.isDisabled(), false);
+
+  // Frozen flush disables Undo until unfrozen
+  await push({ type: 'editorFlush', token: 77 });
+  assert.equal(await undoBtn.isDisabled(), true, 'Undo disabled while frozen');
+  await push({ type: 'editorUnfreeze' });
+  assert.equal(await undoBtn.isDisabled(), false);
+
+  // Held edit ACK disables Undo until ACK confirms; lost ACK commits only after sync confirms!
+  editStillPending = true;
+  const sourceBeforeDrop = source;
+  await undoBtn.click();
+  assert.equal(await undoBtn.isDisabled(), true, 'Undo disabled while awaiting edit ACK');
+  await page.getByRole('button', { name: 'Retry synchronization', exact: true }).waitFor({ timeout: 8000 });
+  assert.equal(await undoBtn.isDisabled(), true, 'Undo remains disabled while ACK is lost/pending');
+  editStillPending = false;
+  await page.getByRole('button', { name: 'Retry synchronization', exact: true }).click();
+  await waitIdle();
+  assert.notEqual(source, sourceBeforeDrop, 'Undo completed only after sync confirmed ACK');
+
+  // 6. External/native source edit invalidates incompatible Visual history.
+  assert.equal(await redoBtn.isDisabled(), false);
+  source = source + '\nExternal native line\n';
+  revision++;
+  await push(state());
+  await waitIdle();
+  assert.equal(await undoBtn.isDisabled(), true, 'external edit must invalidate Visual undo history');
+  assert.equal(await redoBtn.isDisabled(), true, 'external edit must invalidate Visual redo history');
+
+  // 7. Accessibility audit (WCAG 2.1 AA) in Visual mode (light & dark themes, toolbar + active ProseMirror + Link modal).
+  for (const theme of ['light', 'dark']) {
+    await push({ type: 'settings', mode: 'auto', fontSize: 17, appearance: theme, ui: languagePayload('en') });
+    await page.locator(`body[data-appearance="${theme}"]`).waitFor();
+    await page.locator('#markdown-visual .visual-block p').first().click();
+    await prose.waitFor();
+    const scan = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+    assert.deepEqual(scan.violations.map(({ id, nodes }) => ({ id, nodes: nodes.map((n) => n.target) })), []);
+  }
+  await page.getByRole('button', { name: 'Link', exact: true }).click();
+  const modal = page.locator('#markdown-visual dialog[open]');
+  await modal.waitFor();
+  assert.equal(await modal.getAttribute('aria-labelledby'), 'visual-dialog-title');
+  const modalScan = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  assert.deepEqual(modalScan.violations.map(({ id }) => id), []);
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  // 8. Navigation / second document session reset clears history cleanly.
+  await page.locator('#markdown-visual .visual-block p').first().click();
+  await prose.press('End');
+  await page.keyboard.insertText(' doc1');
+  await waitIdle();
+  assert.equal(await undoBtn.isDisabled(), false);
+
+  source = '# Second document\n\nFresh paragraph\n';
+  revision++;
+  await push({ ...preview(), resetEditor: true });
+  await page.locator('#visual-mode').click();
+  await page.locator('#markdown-visual .visual-block p', { hasText: 'Fresh paragraph' }).waitFor();
+  assert.equal(await undoBtn.isDisabled(), true, 'session reset must clear Visual history');
+  assert.equal(await redoBtn.isDisabled(), true);
   assert.deepEqual(errors, []);
 });

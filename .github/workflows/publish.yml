@@ -12,58 +12,192 @@ on:
         type: choice
         required: true
         options: [marketplace, open-vsx]
+      expected_sha256:
+        description: Optional expected SHA-256 hex digest of the versioned VSIX
+        required: false
+        type: string
+        default: ''
+      require_stable:
+        description: Require a non-prerelease tag and GitHub release (uncheck only for intentional manual prerelease publication)
+        required: false
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      tag:
+        description: Existing validated GitHub release tag
+        required: true
+        type: string
+      target:
+        description: Registry with configured publisher credentials
+        required: true
+        type: string
+      expected_sha256:
+        description: Optional SHA-256 hex digest of the versioned VSIX verified in the release job
+        required: false
+        type: string
+        default: ''
+      require_stable:
+        description: Require a non-prerelease tag and non-prerelease GitHub release
+        required: true
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      commit_sha: ${{ steps.validate.outputs.commit_sha }}
+      version: ${{ steps.validate.outputs.version }}
+      channel: ${{ steps.validate.outputs.channel }}
+      vsix_name: ${{ steps.validate.outputs.vsix_name }}
+      require_stable: ${{ steps.validate.outputs.require_stable }}
+    steps:
+      - name: Validate release tag, main ancestry, and release assets
+        id: validate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          TARGET: ${{ inputs.target }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+          REQUIRE_STABLE: ${{ inputs.require_stable }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node - <<'NODE'
+          const assert = require('node:assert/strict');
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+
+          const allowedTargets = ['marketplace', 'open-vsx'];
+          const versionPattern = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+          const tag = process.env.TAG || '';
+          const target = process.env.TARGET || '';
+          const expectedSha256 = process.env.EXPECTED_SHA256 || '';
+          const requireStableRaw = process.env.REQUIRE_STABLE;
+          const repository = process.env.REPOSITORY || '';
+
+          assert.ok(
+            requireStableRaw === 'true' || requireStableRaw === 'false',
+            `REQUIRE_STABLE must be explicitly "true" or "false", got ${JSON.stringify(requireStableRaw)}`
+          );
+          const requireStable = requireStableRaw === 'true';
+
+          assert.ok(allowedTargets.includes(target), `Unsupported target: ${target}`);
+          assert.ok(tag.startsWith('v'), `Tag must start with "v": ${tag}`);
+          const version = tag.slice(1);
+          const match = versionPattern.exec(version);
+          assert.ok(match, `Invalid release tag version: ${tag}`);
+          const prerelease = Boolean(match[1]);
+          if (requireStable && prerelease) {
+            throw new Error(`Refusing to publish prerelease tag ${tag} when require_stable is true`);
+          }
+          if (expectedSha256) {
+            assert.match(expectedSha256, /^[0-9a-f]{64}$/, 'Invalid expected_sha256');
+          }
+
+          const ghJson = (args) => JSON.parse(execFileSync('gh', args, { encoding: 'utf8' }));
+          const release = ghJson(['release', 'view', tag, '--repo', repository, '--json', 'tagName,isDraft,isPrerelease,assets']);
+          assert.equal(release.tagName, tag, 'Release tag mismatch');
+          assert.equal(Boolean(release.isDraft), false, `Refusing to publish draft release ${tag}`);
+          if (requireStable) {
+            assert.equal(Boolean(release.isPrerelease), false, `Refusing to publish prerelease release ${tag} when require_stable is true`);
+          }
+
+          const vsixName = `md-reader-rtl-hs-${version}.vsix`;
+          const checksumName = `${vsixName}.sha256`;
+          const assets = new Set((release.assets || []).map((asset) => asset.name));
+          assert.ok(assets.has(vsixName), `Release ${tag} is missing ${vsixName}`);
+          assert.ok(assets.has(checksumName), `Release ${tag} is missing ${checksumName}`);
+
+          let refObj = ghJson(['api', `repos/${repository}/git/ref/tags/${encodeURIComponent(tag)}`]).object;
+          for (let hops = 0; refObj?.type === 'tag' && hops < 4; hops++) {
+            refObj = ghJson(['api', `repos/${repository}/git/tags/${refObj.sha}`]).object;
+          }
+          assert.equal(refObj?.type, 'commit', `Tag ${tag} did not resolve to a commit`);
+          const commitSha = refObj.sha;
+          assert.match(commitSha, /^[0-9a-f]{40}$/, `Invalid commit SHA: ${commitSha}`);
+
+          const compare = ghJson(['api', `repos/${repository}/compare/main...${commitSha}`]);
+          const isMainAncestor = (compare.status === 'identical' || compare.status === 'behind') && compare.ahead_by === 0;
+          assert.equal(
+            isMainAncestor,
+            true,
+            `Refusing to publish ${tag}: commit ${commitSha} is not an ancestor of main (status=${compare.status}, ahead_by=${compare.ahead_by})`
+          );
+
+          const output = [
+            `commit_sha=${commitSha}`,
+            `version=${version}`,
+            `channel=${prerelease ? 'prerelease' : 'stable'}`,
+            `vsix_name=${vsixName}`,
+            `require_stable=${requireStable}`,
+          ].join('\n') + '\n';
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, output, 'utf8');
+          NODE
+
   publish:
+    needs: [prepare]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: ${{ inputs.target }}
+    concurrency:
+      group: publish-${{ github.repository }}-${{ inputs.target }}-HamedSanaei.md-reader-rtl-hs-${{ needs.prepare.outputs.version }}
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.prepare.outputs.commit_sha }}
+          persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
           cache: npm
       - run: npm ci
-      - name: Download approved version and check checksum
+      - name: Download exact release VSIX and verify checksum and package
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
+          VSIX_NAME: ${{ needs.prepare.outputs.vsix_name }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+          REQUIRE_STABLE: ${{ needs.prepare.outputs.require_stable }}
         shell: bash
         run: |
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
-          version="${TAG#v}"
-          vsix="md-reader-rtl-hs-$version.vsix"
-          mkdir -p release
-          gh release download "$TAG" --pattern "$vsix" --pattern "$vsix.sha256" --dir release
-          (cd release && sha256sum -c "$vsix.sha256")
-          node scripts/check-vsix.js "release/$vsix" "$version"
-          echo "VSIX=release/$vsix" >> "$GITHUB_ENV"
+          set -euo pipefail
+          rm -rf release/download
+          mkdir -p release/download
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$VSIX_NAME" --pattern "$VSIX_NAME.sha256" --dir release/download
+          node scripts/publish-extension.js verify release/download "$TAG" "$EXPECTED_SHA256" "$REQUIRE_STABLE"
       - name: Publish to Visual Studio Marketplace
         if: inputs.target == 'marketplace'
         env:
+          TAG: ${{ inputs.tag }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+          REQUIRE_STABLE: ${{ needs.prepare.outputs.require_stable }}
           AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
         shell: bash
         run: |
-          if [[ -n "$AZURE_CLIENT_SECRET" ]]; then
-            test -n "$AZURE_CLIENT_ID" && test -n "$AZURE_TENANT_ID"
-            npx --no-install vsce publish --azure-credential --packagePath "$VSIX"
-          else
-            npx --no-install vsce publish --oidc --packagePath "$VSIX"
-          fi
+          set -euo pipefail
+          node scripts/publish-extension.js publish marketplace release/download "$TAG" "$EXPECTED_SHA256" "$REQUIRE_STABLE"
       - name: Publish to Open VSX
         if: inputs.target == 'open-vsx'
         env:
+          TAG: ${{ inputs.tag }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+          REQUIRE_STABLE: ${{ needs.prepare.outputs.require_stable }}
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
         shell: bash
         run: |
-          test -n "$OVSX_PAT" || { echo 'Configure OVSX_PAT in the open-vsx environment.'; exit 1; }
-          npx --no-install ovsx publish "$VSIX"
+          set -euo pipefail
+          node scripts/publish-extension.js publish open-vsx release/download "$TAG" "$EXPECTED_SHA256" "$REQUIRE_STABLE"

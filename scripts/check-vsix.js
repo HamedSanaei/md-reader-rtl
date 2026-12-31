@@ -39,6 +39,35 @@ assert.match(read(license), /Copyright \(c\) 2026 High Tech Business Solutions L
 assert.match(read('extension/media/fonts/OFL.txt'), /SIL OPEN FONT LICENSE/);
 assert.match(read('extension/dist/THIRD_PARTY_NOTICES.txt'), /mermaid.+MIT/);
 assert.match(read('extension/dist/THIRD_PARTY_NOTICES.txt'), /prosemirror-view.+MIT/);
+const readmeEntry = names.find((name) => /^extension\/README\.md$/i.test(name));
+assert.ok(readmeEntry, 'missing packaged README.md');
+const readme = read(readmeEntry);
+assert.match(readme, /https:\/\/github\.com\/HamedSanaei\/md-reader-rtl(?=[)\s]|$)/);
+assert.match(readme, /https:\/\/marketplace\.visualstudio\.com\/items\?itemName=HamedSanaei\.md-reader-rtl-hs\b/);
+assert.match(readme, /https:\/\/github\.com\/HamedSanaei\/md-reader-rtl\/releases\/latest\/download\/md-reader-rtl-hs-latest\.vsix(?=[)\s]|$)/);
+assert.match(readme, /https:\/\/github\.com\/HamedSanaei\/md-reader-rtl\/releases\/latest\/download\/md-reader-rtl-hs-latest\.vsix\.sha256(?=[)\s]|$)/);
+assert.match(readme, /Install from VSIX/);
+assert.match(readme, /code --install-extension md-reader-rtl-hs-latest\.vsix/);
+for (const [releaseUrl] of readme.matchAll(/https:\/\/github\.com\/HamedSanaei\/md-reader-rtl\/releases[^\s)>]*/gi)) {
+  assert.match(
+    releaseUrl,
+    /^https:\/\/github\.com\/HamedSanaei\/md-reader-rtl\/releases\/(?:latest\/download|download\/v[^/\s]+)\/md-reader-rtl-hs-[^/\s]+\.vsix(?:\.sha256)?$/,
+    `packaged Marketplace README must not link to generic GitHub Releases pages or non-VSIX assets: ${releaseUrl}`
+  );
+}
+assert.doesNotMatch(readme, /USER_GUIDE\.md/i, 'packaged Marketplace README must not link to the mixed-host USER_GUIDE.md');
+assert.doesNotMatch(readme, /\.exe\b/i, 'packaged Marketplace README must not link to standalone Windows EXE installers');
+assert.doesNotMatch(readme, /MdReaderRTL-/i, 'packaged Marketplace README must not reference standalone Windows installer filenames');
+assert.doesNotMatch(readme, /Standalone Windows app/i, 'packaged Marketplace README must not contain standalone Windows app promotion');
+assert.doesNotMatch(readme, /standalone\s+(?:offline\s+)?Windows/i, 'packaged Marketplace README must not promote a standalone Windows application');
+assert.doesNotMatch(readme, /WINDOWS_APP\.md/i, 'packaged Marketplace README must not link to GitHub-only desktop installation docs');
+assert.doesNotMatch(
+  readme,
+  /(?:ARCHITECTURE|SECURITY|PERFORMANCE|PUBLISHING)\.md/i,
+  'packaged Marketplace README must not link to mixed-host developer/release docs'
+);
+assert.match(readme, /https:\/\/github\.com\/HamedSanaei\/md-reader-rtl\/blob\/[^)\s]+\/CONTRIBUTING\.md/);
+assert.match(readme, /https:\/\/github\.com\/HamedSanaei\/md-reader-rtl\/blob\/[^)\s]+\/docs\/MARKDOWN\.md/);
 for (const item of [
   'media/fonts/Vazirmatn-Variable.woff2', 'media/viewer.js', 'media/viewer.css',
   'media/fonts/Dastkhat-Variable.woff2', 'media/fonts/Dastkhat-OFL.txt', 'package.nls.json',

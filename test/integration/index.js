@@ -709,7 +709,64 @@ async function run() {
     await removedDocument.save();
     await closeTabs();
 
-    console.log('Integration passed: reader, offline assets, navigation, Visual draft recovery after close, native conflict, simultaneous views, hide/reveal, Ctrl+S, native undo/redo, Edit Source and diff views.');
+    // Packaged cross-block Visual Undo/Redo on a CRLF + UTF-8 BOM file, plus external native edit invalidation.
+    const historyFile = vscode.Uri.file(path.join(workspace, 'visual-history.md'));
+    const historyOriginal = '\uFEFF# تاریخچه\r\n\r\nپاراگراف اول کلید\u200cواژه\r\n\r\nSecond English block\r\n';
+    fs.writeFileSync(historyFile.fsPath, historyOriginal, 'utf8');
+    await vscode.commands.executeCommand('mdReaderRtl.openViewer', historyFile);
+    const historyFrame = await findWebview(browser, 'تاریخچه');
+    const historyDoc = await vscode.workspace.openTextDocument(historyFile);
+    await historyFrame.locator('#visual-mode').click();
+    await historyFrame.locator('#markdown-visual .visual-block p', { hasText: 'پاراگراف اول' }).click();
+    const hProse = historyFrame.locator('.ProseMirror');
+    await hProse.waitFor();
+    await hProse.press('End');
+    await insertPlainText(hProse, ' یک');
+    await until(() => historyDoc.getText().includes('کلید\u200cواژه یک'), 'block A Visual edit accepted');
+    await historyFrame.locator('#editor-pane[aria-busy="false"]').waitFor();
+    const afterBlockA = historyDoc.getText();
+
+    await historyFrame.locator('#markdown-visual .visual-block p', { hasText: 'Second English block' }).click();
+    await hProse.getByText('Second English block').waitFor();
+    await hProse.press('End');
+    await insertPlainText(hProse, ' two');
+    await until(() => historyDoc.getText().includes('Second English block two'), 'block B Visual edit accepted');
+    await historyFrame.locator('#editor-pane[aria-busy="false"]').waitFor();
+    const afterBlockB = historyDoc.getText();
+
+    const hUndo = historyFrame.getByRole('button', { name: 'Undo', exact: true });
+    const hRedo = historyFrame.getByRole('button', { name: 'Redo', exact: true });
+    await hUndo.click();
+    await until(() => historyDoc.getText() === afterBlockA, 'cross-block Visual undo B');
+    await historyFrame.locator('#editor-pane[aria-busy="false"]').waitFor();
+    await hUndo.click();
+    await until(() => historyDoc.getText() === historyOriginal.replace(/^\uFEFF/, '') || historyDoc.getText() === historyOriginal, 'cross-block Visual undo A');
+    await historyFrame.locator('#editor-pane[aria-busy="false"]').waitFor();
+
+    await hRedo.click();
+    await until(() => historyDoc.getText() === afterBlockA, 'cross-block Visual redo A');
+    await historyFrame.locator('#editor-pane[aria-busy="false"]').waitFor();
+    await hRedo.click();
+    await until(() => historyDoc.getText() === afterBlockB, 'cross-block Visual redo B');
+    await historyFrame.locator('#editor-pane[aria-busy="false"]').waitFor();
+
+    await historyFrame.getByRole('button', { name: 'Save', exact: true }).click();
+    await until(() => !historyDoc.isDirty, 'save after cross-block Visual redo');
+    const savedDisk = fs.readFileSync(historyFile.fsPath, 'utf8');
+    assert.ok(savedDisk.startsWith('\uFEFF'), 'UTF-8 BOM preserved on disk');
+    assert.ok(savedDisk.includes('\r\n'), 'CRLF line endings preserved on disk');
+    assert.match(savedDisk, /کلید\u200cواژه یک\r\n\r\nSecond English block two/);
+
+    // External native edit invalidates Visual history rather than replaying stale offsets.
+    const extEdit = new vscode.WorkspaceEdit();
+    extEdit.insert(historyFile, new vscode.Position(0, 0), '<!-- external -->\r\n');
+    assert.ok(await vscode.workspace.applyEdit(extEdit));
+    await until(async () => await hUndo.isDisabled(), 'external native edit disables Visual undo');
+    assert.equal(await hRedo.isDisabled(), true);
+    assert.ok(await historyDoc.save());
+    await closeTabs();
+
+    console.log('Integration passed: reader, offline assets, navigation, Visual cross-block undo/redo, draft recovery after close, native conflict, simultaneous views, hide/reveal, Ctrl+S, native undo/redo, Edit Source and diff views.');
   } finally {
     await browser.close();
   }

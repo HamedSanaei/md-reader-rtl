@@ -1,9 +1,38 @@
 import editing from '../src/editing';
+import visualHistoryModule from '../src/visual-history';
 
 const {
   applyChange, buildRecoveryPayload, MAX_VISUAL_LENGTH, MAX_VISUAL_RECOVERY,
   minimalChange, normalizeSource, validEditorMessage,
 } = editing;
+const { createVisualHistory } = visualHistoryModule;
+
+function mergeEditMeta(prev, next) {
+  if (!next || next.source !== 'visual') return { source: 'nonVisual' };
+  if (!prev) return { ...next };
+  if (prev.source !== 'visual') return { source: 'nonVisual' };
+  if (prev.activationId !== next.activationId || !prev.groupable || !next.groupable ||
+      next.breakBefore || prev.breakAfter) {
+    return {
+      source: 'visual',
+      activationId: next.activationId,
+      groupable: false,
+      breakBefore: true,
+      breakAfter: Boolean(next.breakAfter || !next.groupable),
+      undoHint: prev.undoHint,
+      redoHint: next.redoHint,
+    };
+  }
+  return {
+    source: 'visual',
+    activationId: next.activationId,
+    groupable: true,
+    breakBefore: Boolean(prev.breakBefore),
+    breakAfter: false,
+    undoHint: prev.undoHint,
+    redoHint: next.redoHint,
+  };
+}
 
 export function createEditor({ host, content, t, notify, openSource }) {
   const pane = document.getElementById('editor-pane');
@@ -28,6 +57,9 @@ export function createEditor({ host, content, t, notify, openSource }) {
   let deliveryPending = false;
   let receivedSequence = 0;
   let draftReceiptState = 'idle';
+  const visualHistory = createVisualHistory();
+  let pendingEditMeta = null;
+  let pendingHistoryOp = null;
   const labels = [];
   const paragraph = (className) => {
     const element = document.createElement('p');
@@ -188,6 +220,9 @@ export function createEditor({ host, content, t, notify, openSource }) {
     attemptReason = 'unrepresentable';
     limitReached = false;
     pendingSourceFallback = false;
+    visualHistory.clear();
+    pendingEditMeta = null;
+    pendingHistoryOp = null;
     if (!host.isDesktop) {
       send({ type: 'editorDiscardDraft', session });
       draftReceiptState = 'idle';
@@ -238,6 +273,7 @@ export function createEditor({ host, content, t, notify, openSource }) {
     recoveryStatus.hidden = !recoveryKey;
     recoveryStatus.textContent = recoveryKey ? t(recoveryKey) : '';
     modes.forEach((control) => control.setAttribute('aria-pressed', String(control.dataset.editMode === mode)));
+    visual?.refreshHistory();
   }
 
   function replaceSurface(force = false) {
@@ -279,6 +315,37 @@ export function createEditor({ host, content, t, notify, openSource }) {
     sourceFallback();
   }
 
+  function canRunVisualHistory() {
+    return Boolean(
+      session && mode === 'visual' && !inflight && !composing && !visual?.composing &&
+      !conflicting && !attempt && !freeze && !saveIntent && draft === current
+    );
+  }
+
+  function requestVisualHistory(direction) {
+    if (!canRunVisualHistory()) return false;
+    const prepared = direction === 'undo'
+      ? visualHistory.prepareUndo(current)
+      : visualHistory.prepareRedo(current);
+    if (!prepared || prepared.invalid) {
+      updateLayout();
+      return false;
+    }
+    if (!visual?.canApplySource(prepared.nextSource)) {
+      visualHistory.clear();
+      updateLayout();
+      return false;
+    }
+    draft = prepared.nextSource;
+    limitReached = false;
+    pendingEditMeta = null;
+    pendingHistoryOp = { direction, group: prepared.group, hint: prepared.hint };
+    rememberDraft();
+    updateLayout();
+    flush();
+    return true;
+  }
+
   async function showVisual() {
     if (draft.length > MAX_VISUAL_LENGTH) return requestSourceFallback();
     if (!visualImport) {
@@ -289,6 +356,13 @@ export function createEditor({ host, content, t, notify, openSource }) {
           onLimit: visualLimit,
           onBudgetExceeded: requestSourceFallback,
           canRecover: canRecoverAttempt,
+          onBreakGroup: () => visualHistory.breakGroup(),
+          onUndo: () => requestVisualHistory('undo'),
+          onRedo: () => requestVisualHistory('redo'),
+          historyState: () => ({
+            canUndo: canRunVisualHistory() && visualHistory.canUndo(),
+            canRedo: canRunVisualHistory() && visualHistory.canRedo(),
+          }),
           t,
           showPreview: () => {
             enabledPreview = true;
@@ -306,12 +380,15 @@ export function createEditor({ host, content, t, notify, openSource }) {
     if (mode === 'visual') {
       if (!view) { mode = 'reader'; updateLayout(); }
       else if (!view.setSource(draft)) requestSourceFallback();
+      else view.refreshHistory();
     }
   }
 
-  function changed(text) {
+  function changed(text, meta = null) {
     draft = normalizeSource(text);
     limitReached = false;
+    pendingHistoryOp = null;
+    pendingEditMeta = mergeEditMeta(pendingEditMeta, meta);
     rememberDraft();
     updateLayout();
     flush();
@@ -370,21 +447,34 @@ export function createEditor({ host, content, t, notify, openSource }) {
     }
     const change = minimalChange(current, draft);
     if (change) {
+      const op = pendingHistoryOp
+        ? { type: pendingHistoryOp.direction, group: pendingHistoryOp.group, hint: pendingHistoryOp.hint }
+        : (mode === 'visual' && pendingEditMeta?.source === 'visual'
+          ? { type: 'visualEdit', before: current, meta: pendingEditMeta }
+          : { type: 'nonVisualEdit' });
+      pendingHistoryOp = null;
+      pendingEditMeta = null;
       const message = {
         type: 'editorEdit', session, revision, request: ++counter, change,
         ...(host.isDesktop ? {} : { sequence }),
       };
       if (!validEditorMessage(message)) {
+        if (op.type === 'undo' || op.type === 'redo') {
+          draft = current;
+          visualHistory.clear();
+          updateLayout();
+        }
         notify(t('editorUnavailable'));
         finishFreeze(false);
         return;
       }
-      inflight = { request: message.request, expected: applyChange(current, change) };
+      inflight = { request: message.request, expected: applyChange(current, change), op };
       if (send(message)) expectReply();
       else {
         inflight = null;
         conflicting = true;
         pendingSourceFallback = false;
+        visualHistory.clear();
         cancelSave();
         finishFreeze(false);
         updateLayout();
@@ -446,6 +536,9 @@ export function createEditor({ host, content, t, notify, openSource }) {
       deliveryPending = false;
       pendingSourceFallback = false;
       conflicting = true;
+      visualHistory.clear();
+      pendingEditMeta = null;
+      pendingHistoryOp = null;
       finishFreeze(false);
       updateLayout();
       notify(t('editorStale'));
@@ -476,7 +569,10 @@ export function createEditor({ host, content, t, notify, openSource }) {
       if (own) {
         inflight = null;
         expectReply();
-        if (attempt || draft !== current) conflicting = true;
+        if (attempt || draft !== current) {
+          conflicting = true;
+          visualHistory.clear();
+        }
         pendingSourceFallback = false;
         cancelSave();
         updateLayout();
@@ -491,16 +587,34 @@ export function createEditor({ host, content, t, notify, openSource }) {
     revision = state.revision;
     if (draftRevision === null && !attempt && !conflicting) draftRevision = revision;
     if (own) {
-      if (!state.accepted || inflight.expected !== current) {
+      const completed = inflight;
+      inflight = null;
+      if (!state.accepted || completed.expected !== current) {
         conflicting = Boolean(attempt) || draft !== current;
+        visualHistory.clear();
+        pendingEditMeta = null;
+        pendingHistoryOp = null;
         if (conflicting) pendingSourceFallback = false;
       } else {
         conflicting = false;
         if (!attempt) draftRevision = revision;
+        if (completed.op?.type === 'undo') {
+          visualHistory.commitUndo(completed.op.group);
+          visual?.applyHistorySource(current, completed.op.hint);
+        } else if (completed.op?.type === 'redo') {
+          visualHistory.commitRedo(completed.op.group);
+          visual?.applyHistorySource(current, completed.op.hint);
+        } else if (completed.op?.type === 'visualEdit') {
+          visualHistory.record(completed.op.before, current, completed.op.meta);
+        } else {
+          visualHistory.clear();
+        }
       }
-      inflight = null;
       expectReply();
     } else if (current !== previous) {
+      visualHistory.clear();
+      pendingEditMeta = null;
+      pendingHistoryOp = null;
       if (attempt || inflight || draft !== previous || composing || visual?.composing) {
         conflicting = true;
         pendingSourceFallback = false;
@@ -511,6 +625,7 @@ export function createEditor({ host, content, t, notify, openSource }) {
       }
     }
     if (state.mode && mode !== state.mode) {
+      visualHistory.breakGroup();
       mode = state.mode;
       if (mode === 'visual') showVisual();
       if (mode === 'raw') { replaceSurface(); raw.hidden = false; pane.hidden = false; raw.focus(); }
@@ -535,6 +650,9 @@ export function createEditor({ host, content, t, notify, openSource }) {
     attempt = null;
     attemptRevision = null;
     attemptReason = 'unrepresentable';
+    visualHistory.clear();
+    pendingEditMeta = null;
+    pendingHistoryOp = null;
     mode = 'reader';
     current = draft = '';
     raw.value = '';
@@ -568,6 +686,16 @@ export function createEditor({ host, content, t, notify, openSource }) {
     } else if (data.type === 'editorUnfreeze') {
       freeze = null;
       updateLayout();
+    } else if (data.action === 'editorUndo' || data.action === 'editorRedo') {
+      const active = document.activeElement;
+      const inVisual = mode === 'visual' && (!active || active === document.body ||
+        (visualPane.contains(active) && !active.closest('dialog')));
+      if (inVisual && visual) {
+        if (data.action === 'editorUndo') visual.undo();
+        else visual.redo();
+      } else {
+        document.execCommand(data.action === 'editorUndo' ? 'undo' : 'redo');
+      }
     } else {
       saveWhenReady(data.action);
     }
