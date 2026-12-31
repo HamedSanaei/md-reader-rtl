@@ -1,6 +1,6 @@
 'use strict';
 
-const { execFileSync, spawn } = require('node:child_process');
+const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -450,6 +450,38 @@ test('config store cleans temporary files on failed rename and handles async edi
     child.once('spawn', () => resolve('UNEXPECTED_SPAWN'));
   });
   assert.equal(errorCode, 'ENOENT');
+});
+
+test('Arch sandbox mode follows the unprivileged probe and permission errors fail the hook', (t) => {
+  const bash = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
+  if (process.platform === 'win32' && !fs.existsSync(bash)) return t.skip('Git Bash unavailable');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-hook-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'chrome-sandbox'), '');
+  const hook = fs.readFileSync(path.join(__dirname, '../build/linux/pacman-after-upgrade.sh'), 'utf8')
+    .replaceAll("'/opt/Md Reader RTL/chrome-sandbox'", '"$(pwd -P)/chrome-sandbox"').replaceAll('\r\n', '\n');
+  // Run the actual hook in a scratch directory without changing host permissions or the launcher.
+  function run(root, user, fail = '') {
+    return spawnSync(bash, ['-s'], {
+      cwd: dir, encoding: 'utf8',
+      env: { ...process.env, ROOT_RC: String(root), USER_RC: String(user), FAIL: fail },
+      input: `
+        ln() { :; }
+        unshare() { return "$ROOT_RC"; }
+        runuser() { [[ "$*" == "-u nobody -- unshare --user true" ]] || exit 2; return "$USER_RC"; }
+        chown() { echo "chown $1"; [[ "$2" == "$PWD/chrome-sandbox" && "$FAIL" != chown ]]; }
+        chmod() { echo "chmod $1"; [[ "$2" == "$PWD/chrome-sandbox" && "$FAIL" != chmod ]]; }
+        ${hook}`,
+    });
+  }
+  for (const [root, user] of [[0, 0], [0, 1], [1, 1]]) {
+    const result = run(root, user);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), user ? 'chown root:root\nchmod 4755' : 'chmod 0755');
+  }
+  assert.equal(run(0, 0, 'chmod').status, 1);
+  assert.equal(run(0, 1, 'chmod').status, 1);
+  assert.equal(run(0, 1, 'chown').status, 1);
 });
 
 test('AppX build script fails closed when Partner Center identity is missing or partial', () => {

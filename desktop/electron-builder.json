@@ -108,6 +108,7 @@
     "packageName": "md-reader-rtl",
     "artifactName": "MdReaderRTL-${version}-linux-x64.pacman",
     "compression": "xz",
+    "afterInstall": "build/linux/pacman-after-upgrade.sh",
     "fpm": [
       "--after-upgrade",
       "build/linux/pacman-after-upgrade.sh"

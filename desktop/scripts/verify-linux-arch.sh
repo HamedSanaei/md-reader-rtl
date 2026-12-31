@@ -60,6 +60,15 @@ flowchart LR
 MD
 chown -R mdtester:mdtester "${USER_DOCS}" "${USER_PROFILE}"
 
+verify_sandbox() {
+  local mode=4755
+  if runuser -u mdtester -- unshare --user true 2>/dev/null; then
+    mode=755
+  fi
+  echo "==> Checking chrome-sandbox owner and mode for mdtester (root:root $mode)"
+  test "$(stat -c '%u:%g:%a' '/opt/Md Reader RTL/chrome-sandbox')" = "0:0:$mode"
+}
+
 echo "==> Testing upgrade path from previous version 0.2.9-1 -> ${EXPECTED_ARCH_VER}"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "${WORK_DIR}"' EXIT
@@ -81,6 +90,7 @@ pacman -Q md-reader-rtl | grep -q "0.2.9-1"
 
 echo "==> Upgrading to ${PACMAN_PATH} via pacman -U"
 pacman -U --noconfirm "${PACMAN_PATH}"
+verify_sandbox
 pacman -Q md-reader-rtl | grep -Eq "^md-reader-rtl ${EXPECTED_ARCH_VER}-"
 
 echo "==> Verifying desktop entry, icon, and Markdown MIME associations"
@@ -116,6 +126,7 @@ grep -q 'آزمایش لینوکس' "${USER_DOCS}/sample.md"
 
 echo "==> Verifying fresh clean install and removal"
 pacman -U --noconfirm "${PACMAN_PATH}"
+verify_sandbox
 test -x /usr/bin/md-reader-rtl
 pacman -R --noconfirm md-reader-rtl
 test ! -e /usr/bin/md-reader-rtl
