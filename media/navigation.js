@@ -529,12 +529,24 @@
       if (active?.id) list.querySelector('button[data-id="' + active.id + '"][data-action="' + active.action + '"]')?.focus();
       path.textContent = data.crumbs?.length ? '' : data.breadcrumb || '';
       for (const [index, crumb] of (data.crumbs || []).entries()) {
-        if (index > 0) path.append(' / ');
+        if (index > 0) {
+          const sep = document.createElement('span');
+          sep.className = 'breadcrumb-sep';
+          sep.setAttribute('aria-hidden', 'true');
+          sep.textContent = '/';
+          path.append(sep);
+        }
         const last = index === data.crumbs.length - 1;
         const part = document.createElement(last ? 'bdi' : 'button');
         part.textContent = crumb;
-        if (last) part.setAttribute('aria-current', 'page');
-        else { part.type = 'button'; part.dataset.depth = String(index); }
+        if (last) {
+          part.className = 'breadcrumb-current';
+          part.setAttribute('aria-current', 'page');
+        } else {
+          part.className = 'breadcrumb-ancestor';
+          part.type = 'button';
+          part.dataset.depth = String(index);
+        }
         path.append(part);
       }
       back.disabled = !data.back;

@@ -617,7 +617,39 @@ main#content .diagram-export {
 #files-panel :is(select, button) { max-inline-size: 100%; height: auto; min-block-size: 28px; }
 .tree-controls { display: flex; gap: 5px; margin-block-end: 5px; }
 [dir="rtl"] .tree-controls > :is(#files-back,#files-forward) { transform: scaleX(-1); }
-#files-breadcrumb { color: var(--muted); unicode-bidi: isolate; font-size: .88em; }
+#files-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 6px;
+  row-gap: 4px;
+  margin-block: 8px 6px;
+  padding-inline: 8px;
+  padding-block: 6px;
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  unicode-bidi: isolate;
+  font-size: .88em;
+  line-height: 1.4;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+#files-breadcrumb:empty { display: none; }
+#files-breadcrumb .breadcrumb-sep {
+  color: var(--muted);
+  opacity: 0.7;
+  user-select: none;
+  flex-shrink: 0;
+}
+#files-breadcrumb [aria-current="page"] {
+  color: var(--text);
+  font-weight: 600;
+  padding-inline: 2px;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
 #files-list ul { list-style: none; padding-inline-start: 8px; margin-block: 4px; }
 #files-list > ul { padding-inline-start: 0; }
 .file-row { display: flex; align-items: start; gap: 3px; }
@@ -632,7 +664,15 @@ html[lang="dv"] :is(#toolbar, #outline, #reader-settings, #empty-state) {
   font-family: "MV Boli", "Noto Sans Thaana", system-ui, sans-serif;
 }
 
-#files-breadcrumb button { min-block-size: 22px; font-size: inherit; overflow-wrap: anywhere; }
+#files-breadcrumb button {
+  min-block-size: 24px;
+  padding-inline: 6px;
+  padding-block: 2px;
+  font-size: inherit;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
 
 .update-banner {
   display: flex;

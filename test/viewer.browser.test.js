@@ -491,3 +491,139 @@ test('all native select dropdowns and options maintain WCAG contrast, color-sche
   }
   assert.deepEqual(errors, []);
 });
+
+test('Files breadcrumb provides spacing, subtle separators, safe wrapping, and LTR paths in RTL/LTR and Light/Dark', { timeout: 45_000 }, async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE || undefined, args: ['--no-sandbox'] });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: { width: 960, height: 640 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    window.posts = [];
+    window.acquireVsCodeApi = () => ({
+      postMessage: (message) => window.posts.push(message),
+      setState: () => {},
+      getState: () => ({}),
+    });
+  });
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/') {
+      await route.fulfill({ contentType: 'text/html; charset=utf-8', body: shell({
+        host: 'vscode', css, js, navigation, diagrams, nonce,
+        csp: "default-src 'none'; script-src 'nonce-" + nonce + "' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'",
+      }) });
+    } else if ([css, js, navigation].includes(url.pathname)) {
+      await route.fulfill({ contentType: url.pathname === css ? 'text/css' : 'text/javascript',
+        body: await fs.readFile(path.join(media, url.pathname.slice(1))) });
+    } else if (['/fonts/Vazirmatn-Variable.woff2', '/fonts/Dastkhat-Variable.woff2'].includes(url.pathname)) {
+      await route.fulfill({ contentType: 'font/woff2', body: await fs.readFile(path.join(media, url.pathname.slice(1))) });
+    } else {
+      await route.fulfill({ status: 404 });
+    }
+  });
+
+  await page.goto(origin);
+  await page.waitForFunction(() => window.posts.some((m) => m.type === 'ready'));
+  const fileContext = { sessionId: '8599b350-1296-4d15-ade3-a3033027ab23', generation: 1, fileNavigationOpen: false };
+  await fillDocument(page, '# Breadcrumb check\n\nBody');
+  await applySettings(page, { ...readerSettings({ fileNavigation: 'linked', appearance: 'light' }), ui: languagePayload('en'), fileContext });
+  await page.locator('#files-toggle').click();
+  await page.waitForFunction(() => window.posts.at(-1)?.type === 'fileTree');
+
+  const pushTree = async (crumbs) => {
+    const lastReq = await page.evaluate(() => window.posts.findLast((m) => m.type === 'fileTree'));
+    await page.evaluate(({ req, segments }) => window.postMessage({
+      type: 'fileTree',
+      request: req.request,
+      sessionId: req.sessionId || '8599b350-1296-4d15-ade3-a3033027ab23',
+      generation: req.generation ?? 1,
+      crumbs: segments,
+      breadcrumb: segments.join(' / '),
+      back: false,
+      forward: false,
+      root: { id: '1', label: segments.at(-1), active: true, children: [] },
+    }), { req: lastReq, segments: crumbs });
+  };
+
+  // 1. One-level directory (Linked mode): clear gap and subtle aria-hidden separator between segments.
+  await pushTree(['rust-xray-core', 'README.md']);
+  await page.locator('#files-breadcrumb [aria-current="page"]').waitFor();
+  const oneLevel = await page.evaluate(() => {
+    const crumb = document.getElementById('files-breadcrumb');
+    const style = getComputedStyle(crumb);
+    const ancestor = crumb.querySelector('button[data-depth="0"]');
+    const sep = crumb.querySelector('.breadcrumb-sep');
+    const current = crumb.querySelector('[aria-current="page"]');
+    return {
+      dir: crumb.getAttribute('dir'),
+      display: style.display,
+      columnGap: parseFloat(style.columnGap),
+      paddingTop: parseFloat(style.paddingTop),
+      marginTop: parseFloat(style.marginTop),
+      sepHidden: sep?.getAttribute('aria-hidden'),
+      ancestorRight: ancestor.getBoundingClientRect().right,
+      sepLeft: sep.getBoundingClientRect().left,
+      sepRight: sep.getBoundingClientRect().right,
+      currentLeft: current.getBoundingClientRect().left,
+      overflow: crumb.scrollWidth > crumb.clientWidth + 1,
+    };
+  });
+  assert.equal(oneLevel.dir, 'ltr');
+  assert.equal(oneLevel.display, 'flex');
+  assert.ok(oneLevel.columnGap >= 4, 'breadcrumb must have horizontal segment gap');
+  assert.ok(oneLevel.paddingTop >= 4, 'breadcrumb must have vertical padding');
+  assert.ok(oneLevel.marginTop >= 4, 'breadcrumb must have spacing from controls');
+  assert.equal(oneLevel.sepHidden, 'true');
+  assert.ok(oneLevel.sepLeft - oneLevel.ancestorRight >= 4, 'clear space between ancestor and separator');
+  assert.ok(oneLevel.currentLeft - oneLevel.sepRight >= 4, 'clear space between separator and current file');
+  assert.equal(oneLevel.overflow, false);
+
+  // Clicking ancestor in linked mode requests switching to folder mode.
+  await page.locator('#files-breadcrumb button[data-depth="0"]').click();
+  assert.deepEqual(await page.evaluate(() => window.posts.at(-1)), { type: 'setPreferences', value: { fileNavigation: 'folder' } });
+
+  // 2. Folder mode with deep path + very long names wraps safely in narrow sidebar without horizontal overflow.
+  await applySettings(page, { ...readerSettings({ fileNavigation: 'folder', appearance: 'dark' }), ui: languagePayload('fa'), fileContext });
+  await page.locator('html[lang="fa"][dir="rtl"]').waitFor();
+  await page.waitForFunction(() => window.posts.at(-1)?.type === 'fileTree');
+  await pushTree([
+    'very-long-workspace-root-directory-name',
+    'packages',
+    'extremely-long-intermediate-subdirectory-segment',
+    'comprehensive-technical-architecture-documentation-guide.md',
+  ]);
+  const deepCheck = await page.evaluate(() => {
+    const crumb = document.getElementById('files-breadcrumb');
+    const sidebar = document.getElementById('outline');
+    return {
+      dir: crumb.getAttribute('dir'),
+      seps: crumb.querySelectorAll('.breadcrumb-sep[aria-hidden="true"]').length,
+      ancestors: crumb.querySelectorAll('button[data-depth]').length,
+      crumbOverflow: crumb.scrollWidth > crumb.clientWidth + 1,
+      sidebarOverflow: sidebar.scrollWidth > sidebar.clientWidth + 1,
+    };
+  });
+  assert.equal(deepCheck.dir, 'ltr', 'filesystem breadcrumb stays LTR inside RTL UI');
+  assert.equal(deepCheck.seps, 3);
+  assert.equal(deepCheck.ancestors, 3);
+  assert.equal(deepCheck.crumbOverflow, false, 'deep/long breadcrumb must wrap without horizontal overflow');
+  assert.equal(deepCheck.sidebarOverflow, false, 'sidebar must not overflow horizontally');
+
+  // Ancestor click in folder mode sends locate action.
+  await page.locator('#files-breadcrumb button[data-depth="1"]').click();
+  const locateMsg = await page.evaluate(() => window.posts.at(-1));
+  assert.equal(locateMsg.type, 'fileTree');
+  assert.equal(locateMsg.action, 'locate');
+  assert.equal(locateMsg.id, '1');
+
+  // Accessibility in Dark + Light themes.
+  for (const theme of ['dark', 'light']) {
+    await applySettings(page, { ...readerSettings({ fileNavigation: 'folder', appearance: theme }), ui: languagePayload('en'), fileContext });
+    await page.locator(`body[data-appearance="${theme}"]`).waitFor();
+    const scan = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+    assert.deepEqual(scan.violations.map(({ id }) => id), []);
+  }
+  assert.deepEqual(errors, []);
+});
