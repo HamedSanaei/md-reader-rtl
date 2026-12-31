@@ -61,6 +61,12 @@ assert.doesNotMatch(readme, /MdReaderRTL-/i, 'packaged Marketplace README must n
 assert.doesNotMatch(readme, /Standalone Windows app/i, 'packaged Marketplace README must not contain standalone Windows app promotion');
 assert.doesNotMatch(readme, /standalone\s+(?:offline\s+)?Windows/i, 'packaged Marketplace README must not promote a standalone Windows application');
 assert.doesNotMatch(readme, /WINDOWS_APP\.md/i, 'packaged Marketplace README must not link to GitHub-only desktop installation docs');
+assert.doesNotMatch(
+  readme,
+  /(?:ARCHITECTURE|SECURITY|PERFORMANCE|PUBLISHING)\.md/i,
+  'packaged Marketplace README must not link to mixed-host developer/release docs'
+);
+assert.match(readme, /https:\/\/github\.com\/HamedSanaei\/md-reader-rtl\/blob\/[^)\s]+\/CONTRIBUTING\.md/);
 assert.match(readme, /https:\/\/github\.com\/HamedSanaei\/md-reader-rtl\/blob\/[^)\s]+\/docs\/MARKDOWN\.md/);
 for (const item of [
   'media/fonts/Vazirmatn-Variable.woff2', 'media/viewer.js', 'media/viewer.css',

@@ -712,6 +712,9 @@ test('Marketplace README is VS Code extension-focused without standalone app pro
   assert.doesNotMatch(README, /standalone\s+(?:offline\s+)?Windows/i);
   assert.doesNotMatch(README, /Edit Source in Notepad/i);
   assert.doesNotMatch(README, /WINDOWS_APP\.md/i);
+  assert.doesNotMatch(README, /(?:ARCHITECTURE|SECURITY|PERFORMANCE|PUBLISHING)\.md/i);
+  assert.match(README, /\[developer guide\]\(CONTRIBUTING\.md\)/);
+  assert.match(README, /\[Markdown syntax\]\(docs\/MARKDOWN\.md\)/);
   assert.doesNotMatch(README, /open-vsx/i);
 
   // Separate GitHub-only standalone Windows documentation retains stable installer/checksum links.

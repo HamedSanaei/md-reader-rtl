@@ -50,6 +50,6 @@ npm run test:vsix
 npm run test:integration -- --packaged
 ```
 
-See the [developer guide](CONTRIBUTING.md), [architecture](docs/ARCHITECTURE.md), [security](docs/SECURITY.md), [performance](docs/PERFORMANCE.md), and [release guide](docs/PUBLISHING.md).
+See the [developer guide](CONTRIBUTING.md).
 
 Md Reader RTL is an independent derivative of [HiTLandco/hit-mdviewer](https://github.com/HiTLandco/hit-mdviewer). The upstream MIT copyright and Vazirmatn font notice are retained. [License](LICENSE) · [Third-party notices](NOTICE.md)
