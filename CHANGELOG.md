@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Removed the white border around the VS Code, Windows, and Microsoft Store icons while preserving the white pages of the book (#40).
+
 ## 0.3.0
 
 - Added lazy linked-document and folder trees, history, breadcrumbs, and heading navigation in VS Code and Windows desktop (#26).
