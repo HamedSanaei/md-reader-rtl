@@ -97,6 +97,8 @@ function validEditorMessage(message) {
       (message.editRequest === undefined || positive(message.editRequest)) &&
       (message.saveRequest === undefined || positive(message.saveRequest));
     case 'editorRecover': return validSession() && ['copy', 'open', 'discard'].includes(message.action);
+    case 'editorHistoryState': return typeof message.active === 'boolean' &&
+      typeof message.canUndo === 'boolean' && typeof message.canRedo === 'boolean';
     default: return false;
   }
 }

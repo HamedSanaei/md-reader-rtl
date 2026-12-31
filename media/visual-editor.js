@@ -72,6 +72,7 @@ export function createVisualEditor(container, {
   onChange, onProblem, onLimit, onBudgetExceeded, canRecover,
   onBreakGroup = () => {}, onUndo = () => false, onRedo = () => false,
   historyState = () => ({ canUndo: false, canRedo: false }),
+  onHistoryState = () => {},
   t, showPreview,
 }) {
   let source = '';
@@ -86,6 +87,7 @@ export function createVisualEditor(container, {
   let activationId = 0;
   let pendingKind = null;
   let opaquePastePending = false;
+  let lastHistoryState = null;
   const bar = document.createElement('div');
   bar.className = 'visual-formatting';
   bar.setAttribute('role', 'group');
@@ -517,14 +519,22 @@ export function createVisualEditor(container, {
   }
 
   function refreshHistory() {
+    let canUndo;
+    let canRedo;
     if (blocked) {
-      undoButton.disabled = composing || modal.open || (view ? !pmUndo(view.state) : !rawSelection);
-      redoButton.disabled = true;
-      return;
+      canUndo = !(composing || modal.open || (view ? !pmUndo(view.state) : !rawSelection));
+      canRedo = false;
+    } else {
+      const state = historyState();
+      canUndo = !(composing || modal.open || !state.canUndo);
+      canRedo = !(composing || modal.open || !state.canRedo);
     }
-    const state = historyState();
-    undoButton.disabled = composing || modal.open || !state.canUndo;
-    redoButton.disabled = composing || modal.open || !state.canRedo;
+    undoButton.disabled = !canUndo;
+    redoButton.disabled = !canRedo;
+    if (!lastHistoryState || lastHistoryState.canUndo !== canUndo || lastHistoryState.canRedo !== canRedo) {
+      lastHistoryState = { canUndo, canRedo };
+      onHistoryState(lastHistoryState);
+    }
   }
 
   function openBlock(entry, coordinates) {

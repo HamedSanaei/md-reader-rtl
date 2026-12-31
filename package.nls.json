@@ -4,6 +4,8 @@
   "codeFontDescription": "Comma-separated installed code fonts. An empty value follows the editor monospace font.",
   "commandEdit": "Md Reader RTL: Edit Source",
   "commandOpen": "Md Reader RTL: Open in Viewer",
+  "commandVisualRedo": "Md Reader RTL: Visual Redo",
+  "commandVisualUndo": "Md Reader RTL: Visual Undo",
   "customFont": "Custom installed font",
   "dark": "Dark",
   "dastkhat": "Dastkhat",

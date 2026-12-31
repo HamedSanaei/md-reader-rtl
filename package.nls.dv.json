@@ -4,6 +4,8 @@
   "codeFontDescription": "ކޯޑު ފޮންޓް ނަންތައް ކޮމާއިން ވަކި ކުރޭ. ހުސްނަމަ އެޑިޓަރުގެ އެކައްޗެއްހާ ފުޅާ ފޮންޓް ބޭނުން ކުރޭ.",
   "commandEdit": "Md Reader RTL: ސޯސް އެޑިޓް ކުރޭ",
   "commandOpen": "Md Reader RTL: ރީޑަރުގައި ހުޅުވާ",
+  "commandVisualRedo": "Md Reader RTL: ވިޝުއަލް ރީޑޫ",
+  "commandVisualUndo": "Md Reader RTL: ވިޝުއަލް އަންޑޫ",
   "customFont": "އިންސްޓޯލް ކުރި އަމިއްލަ ފޮންޓް",
   "dark": "އަނދިރި",
   "dastkhat": "Dastkhat",

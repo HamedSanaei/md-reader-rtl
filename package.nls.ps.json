@@ -4,6 +4,8 @@
   "codeFontDescription": "د کوډ لیکبڼې په کامه بېلې کړئ. تشه کچه د سمونګر ثابت‌پلن لیک کاروي.",
   "commandEdit": "Md Reader RTL: د سرچینې سمون",
   "commandOpen": "Md Reader RTL: په لوستونکي کې پرانیستل",
+  "commandVisualRedo": "Md Reader RTL: بصري بيا ترسره کول",
+  "commandVisualUndo": "Md Reader RTL: بصري بېرته راګرځول",
   "customFont": "خپله نصب شوې لیکبڼه",
   "dark": "تیاره",
   "dastkhat": "دست‌خط",

@@ -50,14 +50,64 @@ class Provider {
     this.fileSessions = new Map();
     this.editingDocuments = new Set();
     this.visualSessions = new Map();
+    this.lastVisualContext = { active: null, canUndo: null, canRedo: null };
+    this.syncVisualContext();
     context.subscriptions.push(this.printFiles);
-    const groupsChanged = vscode.window.tabGroups.onDidChangeTabGroups?.(() => this.pruneFileSessions());
+    const groupsChanged = vscode.window.tabGroups.onDidChangeTabGroups?.(() => {
+      this.pruneFileSessions();
+      this.syncVisualContext();
+    });
     if (groupsChanged) context.subscriptions.push(groupsChanged);
     context.subscriptions.push({ dispose: () => {
       for (const session of this.fileSessions.values()) session.dispose();
       this.fileSessions.clear();
       this.visualSessions.clear();
+      this.panels.clear();
+      this.syncVisualContext();
     } });
+  }
+
+  activeVisualPanel() {
+    const activeGroup = vscode.window.tabGroups?.activeTabGroup;
+    const activeTab = activeGroup?.activeTab;
+    if (activeTab) {
+      const input = activeTab.input;
+      if (!(input instanceof vscode.TabInputCustom) || input.viewType !== VIEW_TYPE) return null;
+      const uri = input.uri.toString();
+      return [...this.panels].find((entry) =>
+        !entry.disposed && entry.panel.active && entry.key === uri && entry.panel.viewColumn === activeGroup.viewColumn
+      ) || [...this.panels].find((entry) =>
+        !entry.disposed && entry.panel.active && entry.key === uri
+      ) || null;
+    }
+    return [...this.panels].find((entry) => !entry.disposed && entry.panel.active) || null;
+  }
+
+  syncVisualContext() {
+    const current = this.activeVisualPanel();
+    const next = current?.visualState?.active
+      ? { active: true, canUndo: Boolean(current.visualState.canUndo), canRedo: Boolean(current.visualState.canRedo) }
+      : { active: false, canUndo: false, canRedo: false };
+    const entries = [
+      ['active', 'mdReaderRtl.visualEditorActive'],
+      ['canUndo', 'mdReaderRtl.visualCanUndo'],
+      ['canRedo', 'mdReaderRtl.visualCanRedo'],
+    ];
+    for (const [field, contextKey] of entries) {
+      if (this.lastVisualContext[field] === next[field]) continue;
+      this.lastVisualContext[field] = next[field];
+      void Promise.resolve(vscode.commands.executeCommand('setContext', contextKey, next[field])).catch(() => {});
+    }
+  }
+
+  runVisualHistoryCommand(action) {
+    if (action !== 'editorUndo' && action !== 'editorRedo') return false;
+    const current = this.activeVisualPanel();
+    if (!current || !current.ready || current.disposed || !current.visualState?.active) return false;
+    const allowed = action === 'editorUndo' ? current.visualState.canUndo : current.visualState.canRedo;
+    if (!allowed) return false;
+    void Promise.resolve(current.panel.webview.postMessage({ type: 'editorIntent', action })).catch(() => {});
+    return true;
   }
 
   settings(document) {
@@ -256,6 +306,10 @@ class Provider {
       for (const view of this.panels) if (view.key === key && view.ready) view.showRecovery();
     };
     const releaseSession = () => {
+      if (item.visualState.active || item.visualState.canUndo || item.visualState.canRedo) {
+        item.visualState = { active: false, canUndo: false, canRedo: false };
+        this.syncVisualContext();
+      }
       if (!editorSession) return;
       editorSession.owner = null;
       if (!editorSession.draft && !editorSession.applying) this.visualSessions.delete(editorSession.id);
@@ -347,6 +401,7 @@ class Provider {
     const item = {
       key, panel, get ready() { return ready; }, update, editorState, showRecovery,
       files: null,
+      visualState: { active: false, canUndo: false, canRedo: false },
       reconcile: (create = false) => {
         item.files = this.fileNavigation(document, panel, root, create);
         return item.files;
@@ -377,6 +432,7 @@ class Provider {
         showRecovery();
       }
       else item.files = null;
+      this.syncVisualContext();
     });
     panel.onDidDispose(() => {
       item.disposed = true;
@@ -387,6 +443,7 @@ class Provider {
       this.panels.delete(item);
       releaseSession();
       this.pruneFileSessions();
+      this.syncVisualContext();
     });
 
     webview.onDidReceiveMessage(async (message) => {
@@ -453,8 +510,18 @@ class Provider {
               }
               editorState({ mode: 'visual' });
             } else if (editorSession && message.value === 'reader' && !editorBusy()) {
+              item.visualState = { active: false, canUndo: false, canRedo: false };
+              this.syncVisualContext();
               editorState({ mode: 'reader' });
             }
+            break;
+          case 'editorHistoryState':
+            item.visualState = {
+              active: Boolean(editorSession && message.active),
+              canUndo: Boolean(editorSession && message.active && message.canUndo),
+              canRedo: Boolean(editorSession && message.active && message.canRedo),
+            };
+            this.syncVisualContext();
             break;
           case 'editorDraft':
             if (editorSession?.id === message.session && message.sequence > editorSession.sequence) {
@@ -770,8 +837,11 @@ function activate(context) {
       const target = uri || activeTabUri();
       if (target) return vscode.commands.executeCommand('vscode.openWith', target, VIEW_TYPE);
     }),
+    vscode.commands.registerCommand('mdReaderRtl.visualUndo', () => provider.runVisualHistoryCommand('editorUndo')),
+    vscode.commands.registerCommand('mdReaderRtl.visualRedo', () => provider.runVisualHistoryCommand('editorRedo')),
     vscode.window.tabGroups.onDidChangeTabs((event) => {
       provider.pruneFileSessions();
+      provider.syncVisualContext();
       onTabsChanged(event);
     })
   );
@@ -783,6 +853,7 @@ function activate(context) {
   return {
     getLastRender: () => provider.lastRender,
     isRendererLoaded: () => Boolean(renderer),
+    getVisualContext: () => ({ ...provider.lastVisualContext }),
   };
 }
 

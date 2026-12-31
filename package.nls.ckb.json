@@ -4,6 +4,8 @@
   "codeFontDescription": "ناوی فۆنتەکانی کۆد بە کۆما جیا بکەرەوە. خانەی بەتاڵ فۆنتی یەک‌پانی دەستکاریکەر بەکاردەهێنێت.",
   "commandEdit": "Md Reader RTL: دەستکاریی سەرچاوە",
   "commandOpen": "Md Reader RTL: کردنەوە لە خوێنەرەوە",
+  "commandVisualRedo": "Md Reader RTL: دووبارەکردنەوەی بینراو",
+  "commandVisualUndo": "Md Reader RTL: گەڕانەوەی بینراو",
   "customFont": "فۆنتی دامەزراوی دڵخواز",
   "dark": "تاریک",
   "dastkhat": "دەستخەت",

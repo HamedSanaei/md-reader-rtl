@@ -1314,3 +1314,116 @@ test('Visual-session cross-block Undo/Redo, grouping, opaque/table/append/delete
   assert.equal(await redoBtn.isDisabled(), true);
   assert.deepEqual(errors, []);
 });
+
+test('VS Code Visual menu history state publishes only on real changes and routes cross-block editorIntent undo/redo', { timeout: 60_000 }, async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE || undefined, args: ['--no-sandbox'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const origin = 'http://127.0.0.1:34916';
+  const root = path.resolve(__dirname, '..');
+  const nonce = 'menu-fixture';
+  const session = 'c3b1e5a1-7a99-4d30-9f4e-77d6b1801234';
+  let source = '# Menu test\n\nFirst block\n\nSecond block\n';
+  let revision = 0;
+  let holdEdit = false;
+  let heldEdit = null;
+  const historyStates = [];
+  const push = (payload) => page.evaluate((data) => window.sendHost(data), payload);
+  const state = (extra = {}) => ({ type: 'editorState', session, revision, source, dirty: Boolean(revision), ...extra });
+  const preview = () => ({
+    type: 'render', editorAvailable: true, revision, html: '<h1>Menu test</h1>', dir: 'ltr', headings: [],
+    mode: 'auto', fontSize: 17, appearance: 'light', ui: languagePayload('en'),
+  });
+  await page.exposeFunction('hostMessage', async (message) => {
+    if (message.type === 'ready') await push(preview());
+    if (message.type === 'editorMode') await push(state({ mode: message.value }));
+    if (message.type === 'editorHistoryState') historyStates.push({ active: message.active, canUndo: message.canUndo, canRedo: message.canRedo });
+    if (message.type === 'editorDraft') {
+      await push({ type: 'editorDraftReceipt', session, sequence: message.sequence, retained: true });
+    }
+    if (message.type === 'editorEdit') {
+      if (holdEdit) { heldEdit = message; return; }
+      source = applyChange(source, message.change);
+      revision++;
+      await push(state({ request: message.request, accepted: true }));
+    }
+  });
+  await page.addInitScript(() => {
+    window.MdReaderHost = {
+      isDesktop: false,
+      postMessage: window.hostMessage,
+      onMessage: (listener) => { window.sendHost = listener; },
+      getState: () => ({}),
+      setState: () => {},
+    };
+  });
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/') {
+      return route.fulfill({ contentType: 'text/html', body: shell({
+        host: 'vscode', css: '/media/viewer.css', js: '/media/viewer.js',
+        navigation: '/media/navigation.js', editor: '/dist/editor.js', nonce,
+        csp: `default-src 'none'; script-src 'nonce-${nonce}' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'`,
+      }) });
+    }
+    const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };
+    return route.fulfill({ contentType: types[path.extname(url.pathname)], body: await fs.readFile(path.join(root, url.pathname.slice(1))) });
+  });
+
+  await page.goto(origin);
+  await page.locator('#content h1').waitFor();
+  await page.locator('#visual-mode').click();
+  await page.locator('#markdown-visual .visual-block p', { hasText: 'First block' }).waitFor();
+  assert.deepEqual(historyStates.at(-1), { active: true, canUndo: false, canRedo: false });
+
+  // Edit held before host ack must NOT report canUndo=true prematurely.
+  holdEdit = true;
+  await page.locator('#markdown-visual .visual-block p', { hasText: 'First block' }).click();
+  const prose = page.locator('.ProseMirror');
+  await prose.press('End');
+  await page.keyboard.insertText(' one');
+  while (!heldEdit) await new Promise((resolve) => setTimeout(resolve, 15));
+  assert.deepEqual(historyStates.at(-1), { active: true, canUndo: false, canRedo: false });
+
+  // Host ack transitions canUndo to true.
+  holdEdit = false;
+  source = applyChange(source, heldEdit.change);
+  revision++;
+  await push(state({ request: heldEdit.request, accepted: true }));
+  await page.locator('#editor-pane[aria-busy="false"]').waitFor();
+  assert.deepEqual(historyStates.at(-1), { active: true, canUndo: true, canRedo: false });
+
+  // Typing multiple characters when canUndo is already true must NOT emit per-keystroke state churn.
+  const countBeforeTyping = historyStates.length;
+  for (const ch of ['a', 'b', 'c', 'd']) {
+    await page.keyboard.insertText(ch);
+    await page.locator('#editor-pane[aria-busy="false"]').waitFor();
+  }
+  assert.equal(historyStates.length, countBeforeTyping, 'repeated keystrokes must not spam editorHistoryState');
+
+  // Edit a second block and invoke cross-block Undo/Redo via host editorIntent (even when toolbar has focus).
+  const afterFirst = source;
+  await page.locator('#markdown-visual .visual-block p', { hasText: 'Second block' }).click();
+  await prose.press('End');
+  await page.keyboard.insertText(' two');
+  await page.locator('#editor-pane[aria-busy="false"]').waitFor();
+  const afterSecond = source;
+  await page.locator('#visual-mode').focus();
+  await push({ type: 'editorIntent', action: 'editorUndo' });
+  await page.locator('#editor-pane[aria-busy="false"]').waitFor();
+  assert.equal(source, afterFirst);
+  assert.deepEqual(historyStates.at(-1), { active: true, canUndo: true, canRedo: true });
+
+  await push({ type: 'editorIntent', action: 'editorRedo' });
+  await page.locator('#editor-pane[aria-busy="false"]').waitFor();
+  assert.equal(source, afterSecond);
+  assert.deepEqual(historyStates.at(-1), { active: true, canUndo: true, canRedo: false });
+
+  // Leaving Visual mode for Reader mode immediately publishes active=false, canUndo=false, canRedo=false.
+  await page.locator('#read-mode').click();
+  await page.locator('#editor-pane').waitFor({ state: 'hidden' });
+  assert.deepEqual(historyStates.at(-1), { active: false, canUndo: false, canRedo: false });
+  assert.deepEqual(errors, []);
+});

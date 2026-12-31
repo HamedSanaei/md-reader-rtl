@@ -4,6 +4,8 @@
   "codeFontDescription": "نصب شدہ کوڈ خط کے نام کاما سے الگ کریں۔ خالی قدر مدیر کا یکساں چوڑائی والا خط استعمال کرتی ہے۔",
   "commandEdit": "Md Reader RTL: ماخذ میں ترمیم",
   "commandOpen": "Md Reader RTL: قاری میں کھولیں",
+  "commandVisualRedo": "Md Reader RTL: بصری ری ڈو",
+  "commandVisualUndo": "Md Reader RTL: بصری اَن ڈو",
   "customFont": "ذاتی نصب شدہ خط",
   "dark": "گہرا",
   "dastkhat": "دست‌خط",

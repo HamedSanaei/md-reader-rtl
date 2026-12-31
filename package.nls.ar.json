@@ -4,6 +4,8 @@
   "codeFontDescription": "أسماء خطوط الشيفرة المثبّتة مفصولة بفواصل. تستخدم القيمة الفارغة خط المحرر ثابت العرض.",
   "commandEdit": "Md Reader RTL: تحرير المصدر",
   "commandOpen": "Md Reader RTL: فتح في القارئ",
+  "commandVisualRedo": "Md Reader RTL: إعادة مرئية",
+  "commandVisualUndo": "Md Reader RTL: تراجع مرئي",
   "customFont": "خط مثبّت مخصص",
   "dark": "داكن",
   "dastkhat": "دستخط",

@@ -750,6 +750,27 @@ async function run() {
     await until(() => historyDoc.getText() === afterBlockB, 'cross-block Visual redo B');
     await historyFrame.locator('#editor-pane[aria-busy="false"]').waitFor();
 
+    // VS Code Visual Undo/Redo menu commands track per-tab context keys and route through Visual History.
+    await until(() => api.getVisualContext().active && api.getVisualContext().canUndo && !api.getVisualContext().canRedo, 'Visual menu context keys after redo');
+    await vscode.commands.executeCommand('mdReaderRtl.visualUndo');
+    await until(() => historyDoc.getText() === afterBlockA, 'mdReaderRtl.visualUndo reverses block B');
+    await until(() => api.getVisualContext().canUndo && api.getVisualContext().canRedo, 'Visual context keys expose undo and redo');
+    await vscode.commands.executeCommand('mdReaderRtl.visualRedo');
+    await until(() => historyDoc.getText() === afterBlockB, 'mdReaderRtl.visualRedo restores block B');
+
+    // Switching to another reader tab clears stale context keys; switching back restores them.
+    await vscode.commands.executeCommand('mdReaderRtl.openViewer', target);
+    await findWebview(browser, 'Second document');
+    await until(() => !api.getVisualContext().active && !api.getVisualContext().canUndo && !api.getVisualContext().canRedo, 'switching to Reader tab clears Visual menu context keys');
+    await vscode.commands.executeCommand('mdReaderRtl.openViewer', historyFile);
+    await until(() => api.getVisualContext().active && api.getVisualContext().canUndo, 'returning to Visual tab restores Visual menu context keys');
+
+    // Switching Visual -> Source text editor -> Visual -> Reader updates context keys cleanly.
+    await vscode.commands.executeCommand('mdReaderRtl.editSource', historyFile);
+    await until(() => !api.getVisualContext().active, 'switching to Source editor clears Visual menu context keys');
+    await vscode.commands.executeCommand('vscode.openWith', historyFile, VIEW_TYPE, { viewColumn: vscode.ViewColumn.One });
+    await until(() => api.getVisualContext().active && api.getVisualContext().canUndo, 'returning from Source restores Visual menu context keys');
+
     await historyFrame.getByRole('button', { name: 'Save', exact: true }).click();
     await until(() => !historyDoc.isDirty, 'save after cross-block Visual redo');
     const savedDisk = fs.readFileSync(historyFile.fsPath, 'utf8');
@@ -763,6 +784,9 @@ async function run() {
     assert.ok(await vscode.workspace.applyEdit(extEdit));
     await until(async () => await hUndo.isDisabled(), 'external native edit disables Visual undo');
     assert.equal(await hRedo.isDisabled(), true);
+    await until(() => api.getVisualContext().active && !api.getVisualContext().canUndo && !api.getVisualContext().canRedo, 'external edit disables Visual menu context keys');
+    await historyFrame.locator('#read-mode').click();
+    await until(() => !api.getVisualContext().active, 'switching to Reader mode clears Visual menu context keys');
     assert.ok(await historyDoc.save());
     await closeTabs();
 
