@@ -173,5 +173,6 @@
   "updateLinuxPacmanHint": "پاکێجی .pacman دابگرە و جێبەجێی بکە: sudo pacman -U ./{file}",
   "updateReleaseNotes": "تێبینییەکانی وەشان",
   "updateStoreManaged": "نوێکردنەوەکان لەلایەن Microsoft Store بەڕێوەدەبرێن.",
-  "updateUpToDate": "Md Reader RTL {current} نوێترینە."
+  "updateUpToDate": "Md Reader RTL {current} نوێترینە.",
+  "zoomLevel": "ئاستی گەورەکردن"
 }

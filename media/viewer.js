@@ -20,6 +20,7 @@
   const outlineToggle = document.getElementById('outline-toggle');
   const searchToggle = document.getElementById('search-toggle');
   const status = document.getElementById('reader-status');
+  const zoomIndicator = document.getElementById('zoom-indicator');
   const recovery = document.getElementById('editor-recovery');
   const updateBanner = document.getElementById('update-banner');
   const updateMessage = document.getElementById('update-message');
@@ -27,6 +28,10 @@
   let editor;
   let recoveredSession;
   let activeUpdate = null;
+  let appliedFontSize = null;
+  let zoomTimer;
+  const ZOOM_HIDE_DELAY_MS = 2500;
+  const DEFAULT_FONT_SIZE = 17;
   const settings = { fontSize: 17, appearance: 'auto', fontFamily: '' };
   function sendNavigation(message) {
     const moves = message.type === 'openFile' || message.type === 'link' ||
@@ -104,7 +109,32 @@
     navigation.updateLanguage();
     files.updateLanguage();
     renderUpdateBanner();
+    if (zoomIndicator && !zoomIndicator.hidden && appliedFontSize !== null) {
+      zoomIndicator.textContent = formatZoomPercent(appliedFontSize);
+    }
     return true;
+  }
+
+  function formatZoomPercent(size) {
+    const percent = Math.round((size / DEFAULT_FONT_SIZE) * 100);
+    return new Intl.NumberFormat(document.documentElement.lang || 'en', { style: 'percent' }).format(percent / 100);
+  }
+
+  function clearZoomIndicator() {
+    clearTimeout(zoomTimer);
+    zoomTimer = undefined;
+    if (zoomIndicator) zoomIndicator.hidden = true;
+  }
+
+  function showZoomIndicator(size) {
+    if (!zoomIndicator) return;
+    clearTimeout(zoomTimer);
+    zoomIndicator.textContent = formatZoomPercent(size);
+    zoomIndicator.hidden = false;
+    zoomTimer = setTimeout(() => {
+      zoomTimer = undefined;
+      zoomIndicator.hidden = true;
+    }, ZOOM_HIDE_DELAY_MS);
   }
 
   function renderUpdateBanner() {
@@ -216,7 +246,12 @@
       messages,
       fontSize: data.fontSize,
     });
-    const size = Number.isFinite(data.fontSize) ? data.fontSize : 17;
+    const size = Number.isFinite(data.fontSize) ? data.fontSize : DEFAULT_FONT_SIZE;
+    const previousFontSize = appliedFontSize;
+    appliedFontSize = size;
+    if (previousFontSize !== null && previousFontSize !== size) {
+      showZoomIndicator(size);
+    }
     const width = /^\d+(?:\.\d+)?(?:px|%)$/.test(data.widthCss || '') ? data.widthCss :
       Number.isFinite(data.documentWidth) ? data.documentWidth + 'px' : '';
     const styles = [
@@ -520,5 +555,6 @@
     navigation.jumpTo(anchor, true);
   });
 
+  window.addEventListener('pagehide', clearZoomIndicator);
   post('ready');
 })();

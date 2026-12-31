@@ -242,5 +242,6 @@
   "updateLinuxPacmanHint": "Download the .pacman package and run: sudo pacman -U ./{file}",
   "updateReleaseNotes": "Release notes",
   "updateStoreManaged": "Updates are managed by Microsoft Store.",
-  "updateUpToDate": "Md Reader RTL {current} is up to date."
+  "updateUpToDate": "Md Reader RTL {current} is up to date.",
+  "zoomLevel": "Zoom level"
 }

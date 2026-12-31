@@ -242,5 +242,6 @@
   "updateLinuxPacmanHint": "نزّل حزمة .pacman ثم شغّل: sudo pacman -U ./{file}",
   "updateReleaseNotes": "ملاحظات الإصدار",
   "updateStoreManaged": "تتم إدارة التحديثات عبر Microsoft Store.",
-  "updateUpToDate": "الإصدار {current} من Md Reader RTL محدث."
+  "updateUpToDate": "الإصدار {current} من Md Reader RTL محدث.",
+  "zoomLevel": "مستوى التكبير"
 }

@@ -627,3 +627,110 @@ test('Files breadcrumb provides spacing, subtle separators, safe wrapping, and L
   }
   assert.deepEqual(errors, []);
 });
+
+test('temporary zoom percentage indicator tracks host fontSize, restarts timer, avoids layout shift and focus theft', { timeout: 45_000 }, async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE || undefined, args: ['--no-sandbox'] });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: { width: 1000, height: 640 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    window.posts = [];
+    window.MdReaderHost = {
+      isDesktop: true,
+      postMessage: (message) => window.posts.push(message),
+      onMessage: (listener) => { window.sendHost = listener; },
+      getState: () => ({}),
+      setState: () => {},
+    };
+  });
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/') {
+      await route.fulfill({ contentType: 'text/html; charset=utf-8', body: shell({
+        host: 'desktop', css, js, navigation, diagrams, nonce,
+        csp: "default-src 'none'; script-src 'nonce-" + nonce + "' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'",
+      }) });
+    } else if ([css, js, navigation].includes(url.pathname)) {
+      await route.fulfill({ contentType: url.pathname === css ? 'text/css' : 'text/javascript',
+        body: await fs.readFile(path.join(media, url.pathname.slice(1))) });
+    } else if (['/fonts/Vazirmatn-Variable.woff2', '/fonts/Dastkhat-Variable.woff2'].includes(url.pathname)) {
+      await route.fulfill({ contentType: 'font/woff2', body: await fs.readFile(path.join(media, url.pathname.slice(1))) });
+    } else {
+      await route.fulfill({ status: 404 });
+    }
+  });
+
+  await page.goto(origin);
+  await page.waitForFunction(() => window.posts.some((m) => m.type === 'ready'));
+  const sendSettings = (fontSize, extra = {}) => page.evaluate((payload) => window.sendHost(payload), {
+    type: 'settings', ...settings, fontSize, ui: languagePayload('en'), ...extra,
+  });
+
+  // Initial load (17px) must NOT show the zoom indicator.
+  await page.evaluate((payload) => window.sendHost(payload), {
+    type: 'render', revision: 1, ...settings, fontSize: 17, ui: languagePayload('en'), ...render('# Zoom Test\n\nParagraph text.'),
+  });
+  await page.locator('#content h1').waitFor();
+  const indicator = page.locator('#zoom-indicator');
+  assert.equal(await indicator.isHidden(), true, 'indicator must stay hidden on initial render');
+  assert.equal(await indicator.getAttribute('role'), 'status');
+  assert.equal(await indicator.getAttribute('aria-live'), 'polite');
+  assert.equal(await indicator.getAttribute('aria-atomic'), 'true');
+
+  // Host authority: clicking A+ before host replies must NOT preemptively display an unconfirmed zoom percentage.
+  await page.locator('#fontUp').click();
+  assert.deepEqual(await page.evaluate(() => window.posts.at(-1)), { type: 'setFontSize', value: 18 });
+  assert.equal(await indicator.isHidden(), true, 'indicator must wait for authoritative host settings');
+
+  // Focus document and record layout rect before zoom indicator appears.
+  await page.locator('#content').focus();
+  const rectBefore = await page.locator('#content').boundingBox();
+
+  // Verify exact percentage table across min/default/intermediate/max sizes.
+  for (const [size, expected] of [
+    [18, '106%'],
+    [20, '118%'],
+    [24, '141%'],
+    [32, '188%'],
+    [17, '100%'],
+    [16, '94%'],
+    [12, '71%'],
+  ]) {
+    await sendSettings(size);
+    await indicator.waitFor({ state: 'visible' });
+    assert.equal(await indicator.textContent(), expected, `${size}px should display ${expected}`);
+  }
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'content', 'indicator must not steal focus');
+  const rectDuring = await page.locator('#content').boundingBox();
+  assert.equal(rectDuring.x, rectBefore.x, 'no horizontal layout shift');
+  assert.equal(rectDuring.y, rectBefore.y, 'no vertical layout shift');
+
+  // Accessibility scan while visible in both light and dark.
+  for (const theme of ['light', 'dark']) {
+    await sendSettings(theme === 'light' ? 18 : 19, { appearance: theme });
+    await indicator.waitFor({ state: 'visible' });
+    const scan = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+    assert.deepEqual(scan.violations.map(({ id }) => id), []);
+  }
+
+  // Localized numeric formatting for Persian.
+  await sendSettings(18, { ui: languagePayload('fa') });
+  await page.locator('html[lang="fa"]').waitFor();
+  assert.equal(await indicator.textContent(), new Intl.NumberFormat('fa', { style: 'percent' }).format(1.06));
+  await sendSettings(17, { ui: languagePayload('en') });
+  await page.locator('html[lang="en"]').waitFor();
+
+  // Rapid repeated actions restart the hide timer; indicator hides after ~2500ms from the LAST action.
+  await sendSettings(18);
+  await indicator.waitFor({ state: 'visible' });
+  await page.waitForTimeout(1400);
+  assert.equal(await indicator.isVisible(), true);
+  await sendSettings(20);
+  assert.equal(await indicator.textContent(), '118%');
+  await page.waitForTimeout(1400);
+  assert.equal(await indicator.isVisible(), true, 'second zoom action must restart the 2.5s hide timer');
+  await indicator.waitFor({ state: 'hidden', timeout: 2500 });
+  assert.deepEqual(errors, []);
+});

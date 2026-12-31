@@ -622,9 +622,24 @@ test('packaged Windows app launches empty state, enforces strict security sandbo
     await docRun.page.locator('#content h1').filter({ hasText: 'راهنمای استقرار' }).waitFor({ state: 'visible', timeout: 15_000 });
 
     // Change preferences: font size -> 19, appearance -> dark, mode -> ltr
+    assert.equal(await docRun.page.locator('#zoom-indicator').isHidden(), true, 'zoom indicator hidden before font-size change');
     await docRun.page.locator('#fontUp').click();
+    await docRun.page.locator('#zoom-indicator').waitFor({ state: 'visible' });
+    assert.equal(await docRun.page.locator('#zoom-indicator').textContent(), '106%');
     await docRun.page.locator('#fontUp').click();
     await docRun.page.waitForFunction(() => document.getElementById('fontValue').textContent === '19');
+    assert.equal(await docRun.page.locator('#zoom-indicator').textContent(), '112%');
+    // Reset via View menu -> returns to 100%, then restore to 19 via Ctrl+= twice for persistence check below.
+    await docRun.app.evaluate(({ Menu }) => {
+      const viewMenu = Menu.getApplicationMenu().items[2].submenu;
+      viewMenu.items.find((item) => /Reset/.test(item.label)).click();
+    });
+    await docRun.page.waitForFunction(() => document.getElementById('zoom-indicator').textContent === '100%');
+    await docRun.page.keyboard.press('Control+=');
+    await docRun.page.waitForFunction(() => document.getElementById('zoom-indicator').textContent === '106%');
+    await docRun.page.keyboard.press('Control+=');
+    await docRun.page.waitForFunction(() => document.getElementById('zoom-indicator').textContent === '112%');
+    await docRun.page.locator('#zoom-indicator').waitFor({ state: 'hidden', timeout: 4500 });
     await docRun.page.locator('#appearance').selectOption('dark');
     await docRun.page.locator('body[data-appearance="dark"]').waitFor();
     const darkSelects = await docRun.page.evaluate(() => ({

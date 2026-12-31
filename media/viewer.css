@@ -575,7 +575,7 @@ main#content .diagram-export {
   @page { margin: 17mm 16mm; }
   :root { scroll-padding: 0; }
   body { background: white; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  #toolbar, #outline, #reader-settings, #empty-state, #editor-pane, #update-banner, .copy-code, .diagram-export, .diagram-feedback, .diagram-warning, .copy-buffer, .screen-reader-only {
+  #toolbar, #outline, #reader-settings, #empty-state, #editor-pane, #update-banner, #zoom-indicator, .copy-code, .diagram-export, .diagram-feedback, .diagram-warning, .copy-buffer, .screen-reader-only {
     display: none !important;
   }
   #reader-layout { display: block; }
@@ -708,3 +708,25 @@ html[lang="dv"] :is(#toolbar, #outline, #reader-settings, #empty-state) {
   border-color: var(--selected);
 }
 .update-banner-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+#zoom-indicator {
+  position: fixed;
+  inset-block-start: calc(var(--toolbar-height, 50px) + 10px);
+  inset-inline-end: 16px;
+  z-index: 20;
+  pointer-events: none;
+  padding-inline: 12px;
+  padding-block: 5px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--chrome);
+  color: var(--text);
+  font-family: var(--vscode-font-family, system-ui), sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 18%);
+  user-select: none;
+}
+#zoom-indicator[hidden] { display: none; }

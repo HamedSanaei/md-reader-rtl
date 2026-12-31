@@ -99,6 +99,7 @@ ${savePdfButton}    <div class="group" role="group" aria-label="${escape(ui.t('e
   </form>
 </header>
 <p id="reader-status" class="screen-reader-only" role="status"></p>
+<div id="zoom-indicator" role="status" aria-live="polite" aria-atomic="true" aria-label="${escape(ui.t('zoomLevel'))}" data-label="zoomLevel" hidden></div>
 ${updateBanner}${desktop ? '' : `<section id="editor-recovery" class="editor-actions" hidden>
   <span role="status" data-text="editorRecovered">${escape(ui.t('editorRecovered'))}</span>
   <button type="button" data-recover="open">${text('editorOpenRecovered')}</button>

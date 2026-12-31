@@ -173,5 +173,6 @@
   "updateLinuxPacmanHint": "د .pacman بسته ډاونلوډ کړئ او اجرا کړئ: sudo pacman -U ./{file}",
   "updateReleaseNotes": "د خپرونې یادښتونه",
   "updateStoreManaged": "تازه کول د Microsoft Store له لارې اداره کېږي.",
-  "updateUpToDate": "Md Reader RTL {current} تازه دی."
+  "updateUpToDate": "Md Reader RTL {current} تازه دی.",
+  "zoomLevel": "د لویوالي کچه"
 }

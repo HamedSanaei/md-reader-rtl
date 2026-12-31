@@ -129,6 +129,12 @@ async function run() {
     const frame = await findWebview(browser, 'راهنمای استقرار');
     assert.equal(api.isRendererLoaded(), true, 'renderer loads on first document render');
     await frame.locator('.diagram img').first().waitFor({ state: 'visible', timeout: 40_000 });
+    assert.equal(await frame.locator('#zoom-indicator').isHidden(), true, 'zoom indicator starts hidden in VS Code webview');
+    await frame.locator('#fontUp').click();
+    await frame.locator('#zoom-indicator').waitFor({ state: 'visible' });
+    assert.equal(await frame.locator('#zoom-indicator').textContent(), '106%');
+    await frame.locator('#fontDown').click();
+    await until(async () => await frame.locator('#zoom-indicator').textContent() === '100%', 'zoom indicator returns to 100%');
     assert.ok(await frame.locator('.diagram img').first().evaluate((element) => element.decode().then(() => element.naturalWidth > 0)));
     assert.ok(await frame.locator('.katex').first().isVisible());
     assert.ok(await frame.getByAltText('Local image').evaluate((image) => image.decode().then(() => image.naturalWidth)));

@@ -173,5 +173,6 @@
   "updateLinuxPacmanHint": ".pacman پیکج ڈاؤن لوڈ کریں اور چلائیں: sudo pacman -U ./{file}",
   "updateReleaseNotes": "ریلیز نوٹس",
   "updateStoreManaged": "اپ ڈیٹس Microsoft Store کے ذریعے منظم کی جاتی ہیں۔",
-  "updateUpToDate": "Md Reader RTL {current} تازہ ترین ہے۔"
+  "updateUpToDate": "Md Reader RTL {current} تازہ ترین ہے۔",
+  "zoomLevel": "زوم کی سطح"
 }

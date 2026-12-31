@@ -173,5 +173,6 @@
   "updateLinuxPacmanHint": ".pacman بولىقىنى چۈشۈرۈپ ئىجرا قىلىڭ: sudo pacman -U ./{file}",
   "updateReleaseNotes": "نەشر خاتىرىسى",
   "updateStoreManaged": "يېڭىلانمىلار Microsoft Store تەرىپىدىن باشقۇرۇلىدۇ.",
-  "updateUpToDate": "Md Reader RTL {current} ئەڭ يېڭى نەشرى."
+  "updateUpToDate": "Md Reader RTL {current} ئەڭ يېڭى نەشرى.",
+  "zoomLevel": "چوڭايتىش دەرىجىسى"
 }

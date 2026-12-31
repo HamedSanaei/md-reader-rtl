@@ -173,5 +173,6 @@
   "updateLinuxPacmanHint": ".pacman پیکج ڈاؤنلوڈ کٔرِو تہٕ چَلٲیِو: sudo pacman -U ./{file}",
   "updateReleaseNotes": "ریلیز نوٹس",
   "updateStoreManaged": "اپڈیٹس چھِ Microsoft Store ذٔریعہٕ منظم یِوان کَرنہٕ۔",
-  "updateUpToDate": "Md Reader RTL {current} تازہ تٔرین چھُ۔"
+  "updateUpToDate": "Md Reader RTL {current} تازہ تٔرین چھُ۔",
+  "zoomLevel": "زوم سطح"
 }

@@ -242,5 +242,6 @@
   "updateLinuxPacmanHint": "بسته .pacman را دریافت کنید و اجرا کنید: sudo pacman -U ./{file}",
   "updateReleaseNotes": "یادداشت‌های انتشار",
   "updateStoreManaged": "به‌روزرسانی‌ها توسط Microsoft Store مدیریت می‌شوند.",
-  "updateUpToDate": "نسخه {current} از Md Reader RTL به‌روز است."
+  "updateUpToDate": "نسخه {current} از Md Reader RTL به‌روز است.",
+  "zoomLevel": "میزان بزرگ‌نمایی"
 }

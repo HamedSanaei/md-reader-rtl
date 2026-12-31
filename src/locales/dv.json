@@ -173,5 +173,6 @@
   "updateLinuxPacmanHint": ".pacman ޕެކޭޖް ޑައުންލޯޑްކޮށް ހިންގާ: sudo pacman -U ./{file}",
   "updateReleaseNotes": "ރިލީޒް ނޯޓްސް",
   "updateStoreManaged": "އަޕްޑޭޓްތައް ބަލަހައްޓަނީ Microsoft Store އިން.",
-  "updateUpToDate": "Md Reader RTL {current} އަކީ އެންމެ ފަހުގެ ވާޝަން."
+  "updateUpToDate": "Md Reader RTL {current} އަކީ އެންމެ ފަހުގެ ވާޝަން.",
+  "zoomLevel": "ޒޫމް މިންވަރު"
 }
