@@ -43,9 +43,14 @@ const readmeEntry = names.find((name) => /^extension\/README\.md$/i.test(name));
 assert.ok(readmeEntry, 'missing packaged README.md');
 const readme = read(readmeEntry);
 assert.match(readme, /https:\/\/github\.com\/HamedSanaei\/md-reader-rtl\b/);
-assert.match(readme, /MdReaderRTL-latest-win-x64-setup\.exe/);
-assert.match(readme, /MdReaderRTL-latest-win-x64-setup\.exe\.sha256/);
-assert.doesNotMatch(readme, /MdReaderRTL-0\.2\.4-win-x64-setup\.exe/);
+assert.match(readme, /https:\/\/marketplace\.visualstudio\.com\/items\?itemName=HamedSanaei\.md-reader-rtl-hs\b/);
+assert.match(readme, /Install from VSIX/);
+assert.match(readme, /code --install-extension md-reader-rtl-hs-latest\.vsix/);
+assert.doesNotMatch(readme, /\.exe\b/i, 'packaged Marketplace README must not link to standalone Windows EXE installers');
+assert.doesNotMatch(readme, /MdReaderRTL-/i, 'packaged Marketplace README must not reference standalone Windows installer filenames');
+assert.doesNotMatch(readme, /Standalone Windows app/i, 'packaged Marketplace README must not contain standalone Windows app promotion');
+assert.doesNotMatch(readme, /standalone\s+(?:offline\s+)?Windows/i, 'packaged Marketplace README must not promote a standalone Windows application');
+assert.doesNotMatch(readme, /WINDOWS_APP\.md/i, 'packaged Marketplace README must not link to GitHub-only desktop installation docs');
 assert.match(readme, /https:\/\/github\.com\/HamedSanaei\/md-reader-rtl\/blob\/[^)\s]+\/docs\/USER_GUIDE\.md/);
 for (const item of [
   'media/fonts/Vazirmatn-Variable.woff2', 'media/viewer.js', 'media/viewer.css',

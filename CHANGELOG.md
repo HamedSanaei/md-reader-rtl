@@ -13,7 +13,7 @@
 - Added Visual round-trip checks, bounded Source fallback, and VS Code draft recovery for changes received before tab closure. Windows Save As creates a new file, and document refreshes retain drafts if the original file is replaced or redirected. Print and PDF require the preview of the latest accepted edit.
 - Added bounded cross-block Visual-session Undo/Redo across ProseMirror, opaque source blocks, and block append/delete in VS Code and Windows desktop, with toolbar state indicators and shortcut hints (#31).
 - Added a permanent Windows x64 installer link and matching checksum for stable GitHub releases (#25).
-- Updated the Marketplace README overview with canonical GitHub repository links and permanent latest Windows installer/checksum links (#34).
+- Updated the Marketplace README overview with canonical GitHub repository links and extension-focused installation instructions (#34).
 - Automated Visual Studio Marketplace publication on stable tagged releases via the reusable publish workflow with strict tag, main-ancestry, checksum, and idempotency checks (#35).
 
 ## 0.2.4
