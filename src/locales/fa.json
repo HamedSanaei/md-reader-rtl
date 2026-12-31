@@ -225,5 +225,22 @@
   "widthFull": "تمام‌عرض (۱۰۰٪)",
   "widthLegacy": "عرض ثابت به پیکسل",
   "widthPercentage": "درصد دلخواه",
-  "widthValue": "درصد عرض"
+  "widthValue": "درصد عرض",
+  "checkForUpdates": "بررسی خودکار به‌روزرسانی‌ها",
+  "checkForUpdatesDescription": "بررسی خودکار انتشارهای پایدار جدیدتر یک بار هنگام اجرا.",
+  "checkForUpdatesMenu": "بررسی به‌روزرسانی‌ها",
+  "commandCheckForUpdates": "Md Reader RTL: بررسی به‌روزرسانی‌ها",
+  "updateAction": "به‌روزرسانی",
+  "updateAvailable": "نسخه {latest} از Md Reader RTL منتشر شده است (نسخه نصب‌شده: {current}).",
+  "updateBannerLabel": "اعلان به‌روزرسانی",
+  "updateDisable": "غیرفعال کردن بررسی به‌روزرسانی",
+  "updateDismiss": "بستن اعلان به‌روزرسانی",
+  "updateDownload": "دریافت به‌روزرسانی",
+  "updateFailed": "بررسی به‌روزرسانی انجام نشد. اتصال خود را بررسی کنید و دوباره تلاش کنید.",
+  "updateLater": "بعداً",
+  "updateLinuxDebHint": "بسته .deb را دریافت کنید و اجرا کنید: sudo apt install ./{file}",
+  "updateLinuxPacmanHint": "بسته .pacman را دریافت کنید و اجرا کنید: sudo pacman -U ./{file}",
+  "updateReleaseNotes": "یادداشت‌های انتشار",
+  "updateStoreManaged": "به‌روزرسانی‌ها توسط Microsoft Store مدیریت می‌شوند.",
+  "updateUpToDate": "نسخه {current} از Md Reader RTL به‌روز است."
 }

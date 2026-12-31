@@ -35,7 +35,7 @@ function fontStack(value) {
 const defaults = Object.freeze({
   appearance: 'auto', fontSize: FONT_SIZE, fontFamily: '', codeFontFamily: '', lineHeight: 1.85,
   documentWidth: WIDTH, widthMode: 'legacy', widthPercent: 80, fontPreset: 'legacy',
-  language: 'auto', fileNavigation: 'linked', openByDefault: true,
+  language: 'auto', fileNavigation: 'linked', openByDefault: true, checkForUpdates: true,
 });
 
 const validators = {
@@ -51,6 +51,7 @@ const validators = {
   language: (value) => typeof value === 'string' && (value === 'auto' || Object.hasOwn(languages, value)),
   fileNavigation: (value) => ['linked', 'folder'].includes(value),
   openByDefault: (value) => typeof value === 'boolean',
+  checkForUpdates: (value) => typeof value === 'boolean',
 };
 
 function validPreference(key, value) {

@@ -510,7 +510,7 @@ main#content .diagram-export {
   @page { margin: 17mm 16mm; }
   :root { scroll-padding: 0; }
   body { background: white; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  #toolbar, #outline, #reader-settings, #empty-state, #editor-pane, .copy-code, .diagram-export, .diagram-feedback, .diagram-warning, .copy-buffer, .screen-reader-only {
+  #toolbar, #outline, #reader-settings, #empty-state, #editor-pane, #update-banner, .copy-code, .diagram-export, .diagram-feedback, .diagram-warning, .copy-buffer, .screen-reader-only {
     display: none !important;
   }
   #reader-layout { display: block; }
@@ -568,3 +568,38 @@ html[lang="dv"] :is(#toolbar, #outline, #reader-settings, #empty-state) {
 }
 
 #files-breadcrumb button { min-block-size: 22px; font-size: inherit; overflow-wrap: anywhere; }
+
+.update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding-inline: 12px;
+  padding-block: 8px;
+  background: var(--surface);
+  color: var(--text);
+  border-block-end: 1px solid var(--line);
+  font-size: 13px;
+}
+.update-banner[hidden] { display: none; }
+.update-banner-text { display: flex; flex-direction: column; gap: 2px; min-inline-size: 0; }
+.update-banner-text small { color: var(--muted); font-size: .92em; overflow-wrap: anywhere; }
+.update-banner-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.update-banner-actions button {
+  padding-inline: 9px;
+  padding-block: 4px;
+  min-block-size: 26px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+}
+.update-banner-actions button[data-update-action="open"] {
+  background: var(--selected);
+  color: var(--selected-text);
+  border-color: var(--selected);
+}
+.update-banner-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

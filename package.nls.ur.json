@@ -30,5 +30,7 @@
   "widthFull": "مکمل چوڑائی (100٪)",
   "widthLegacy": "مقررہ پکسل چوڑائی",
   "widthPercentage": "حسب ضرورت فیصد",
-  "widthValue": "چوڑائی کا فیصد"
+  "widthValue": "چوڑائی کا فیصد",
+  "checkForUpdatesDescription": "شروع ہوتے وقت ایک بار نئے مستحکم ریلیز کی خودکار جانچ کریں۔",
+  "commandCheckForUpdates": "Md Reader RTL: اپ ڈیٹس چیک کریں"
 }

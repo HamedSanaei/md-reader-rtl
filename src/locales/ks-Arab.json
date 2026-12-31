@@ -156,5 +156,22 @@
   "widthFull": "مکمل کھجار (100٪)",
   "widthLegacy": "مُقَرَر کھجار پِکسَلَن مَنٛز",
   "widthPercentage": "پَنٕنۍ فیصَدی",
-  "widthValue": "کھجارٕچ فیصَدی"
+  "widthValue": "کھجارٕچ فیصَدی",
+  "checkForUpdates": "اپڈیٹس خودکار چیک کٔرِو",
+  "checkForUpdatesDescription": "شروع گژھنہٕ وِزِ اکہِ لَٹہِ نٔوؠ مستحکم ریلیز خودکار چیک کٔرِو۔",
+  "checkForUpdatesMenu": "اپڈیٹس چیک کٔرِو",
+  "commandCheckForUpdates": "Md Reader RTL: اپڈیٹس چیک کٔرِو",
+  "updateAction": "اپڈیٹ کٔرِو",
+  "updateAvailable": "Md Reader RTL {latest} دستیاب چھُ (انسٹال شُدہ: {current})۔",
+  "updateBannerLabel": "اپڈیٹ اطلاع",
+  "updateDisable": "اپڈیٹ چیک بند کٔرِو",
+  "updateDismiss": "اپڈیٹ اطلاع بند کٔرِو",
+  "updateDownload": "اپڈیٹ ڈاؤنلوڈ کٔرِو",
+  "updateFailed": "اپڈیٹس چیک گٔیہِ نہٕ۔ پنُن کنکشن چیک کٔرِو تہٕ بیٚیہِ کوشش کٔرِو۔",
+  "updateLater": "پَتہٕ",
+  "updateLinuxDebHint": ".deb پیکج ڈاؤنلوڈ کٔرِو تہٕ چَلٲیِو: sudo apt install ./{file}",
+  "updateLinuxPacmanHint": ".pacman پیکج ڈاؤنلوڈ کٔرِو تہٕ چَلٲیِو: sudo pacman -U ./{file}",
+  "updateReleaseNotes": "ریلیز نوٹس",
+  "updateStoreManaged": "اپڈیٹس چھِ Microsoft Store ذٔریعہٕ منظم یِوان کَرنہٕ۔",
+  "updateUpToDate": "Md Reader RTL {current} تازہ تٔرین چھُ۔"
 }

@@ -30,5 +30,7 @@
   "widthFull": "تولۇق كەڭلىك (100٪)",
   "widthLegacy": "مۇقىم پىكسېل كەڭلىكى",
   "widthPercentage": "ئىختىيارى پىرسەنت",
-  "widthValue": "كەڭلىك پىرسەنتى"
+  "widthValue": "كەڭلىك پىرسەنتى",
+  "checkForUpdatesDescription": "قوزغالغاندا بىر قېتىم يېڭى مۇقىم نەشرىنى ئاپتوماتىك تەكشۈرىدۇ.",
+  "commandCheckForUpdates": "Md Reader RTL: يېڭىلانما تەكشۈرۈش"
 }

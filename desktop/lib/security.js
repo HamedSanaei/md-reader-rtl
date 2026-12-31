@@ -85,6 +85,10 @@ function validDesktopMessage(message) {
   if (message.type === 'savePdf') {
     return Number.isSafeInteger(message.revision) && Array.isArray(message.diagrams) && message.diagrams.length <= 500;
   }
+  if (message.type === 'updateAction') {
+    return ['open', 'notes', 'later', 'dismiss', 'disable'].includes(message.action) &&
+      (message.version === undefined || (typeof message.version === 'string' && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(message.version)));
+  }
   return validMessage(message);
 }
 

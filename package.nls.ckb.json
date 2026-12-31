@@ -30,5 +30,7 @@
   "widthFull": "پانایی تەواو (١٠٠٪)",
   "widthLegacy": "پانایی جێگیر بە پیکسڵ",
   "widthPercentage": "ڕێژەی دڵخواز",
-  "widthValue": "ڕێژەی پانایی"
+  "widthValue": "ڕێژەی پانایی",
+  "checkForUpdatesDescription": "پشکنینی خۆکار بۆ وەشانی سەقامگیری نوێتر جارێک لەکاتی دەستپێکردندا.",
+  "commandCheckForUpdates": "Md Reader RTL: پشکنین بۆ نوێکردنەوەکان"
 }

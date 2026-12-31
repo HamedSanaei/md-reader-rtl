@@ -21,8 +21,12 @@
   const searchToggle = document.getElementById('search-toggle');
   const status = document.getElementById('reader-status');
   const recovery = document.getElementById('editor-recovery');
+  const updateBanner = document.getElementById('update-banner');
+  const updateMessage = document.getElementById('update-message');
+  const updateHint = document.getElementById('update-hint');
   let editor;
   let recoveredSession;
+  let activeUpdate = null;
   const settings = { fontSize: 17, appearance: 'auto', fontFamily: '' };
   function sendNavigation(message) {
     const moves = message.type === 'openFile' || message.type === 'link' ||
@@ -51,7 +55,7 @@
   const navigation = globalThis.MdReaderNavigation.createNavigation(content, navigationHost, notify, t);
   const files = globalThis.MdReaderNavigation.createFiles(navigationHost, t);
   const resets = {
-    openByDefault: { openByDefault: true },
+    general: vscode.isDesktop ? { checkForUpdates: true } : { openByDefault: true, checkForUpdates: true },
     appearance: { appearance: 'auto' },
     typography: { fontPreset: 'vazirmatn', fontFamily: '', codeFontFamily: '', fontSize: 17, lineHeight: 1.85 },
     layout: { widthMode: 'default', widthPercent: 80 },
@@ -99,7 +103,31 @@
     translate(staticLabels);
     navigation.updateLanguage();
     files.updateLanguage();
+    renderUpdateBanner();
     return true;
+  }
+
+  function renderUpdateBanner() {
+    if (!updateBanner || !updateMessage) return;
+    if (!activeUpdate) {
+      updateBanner.hidden = true;
+      return;
+    }
+    const { currentVersion, latestVersion, packageKind, assetName } = activeUpdate;
+    updateMessage.textContent = t('updateAvailable', 'Md Reader RTL {latest} is available (installed: {current}).')
+      .replace('{latest}', latestVersion)
+      .replace('{current}', currentVersion);
+    if (updateHint) {
+      let hint = '';
+      if (packageKind === 'linux-deb' && assetName) {
+        hint = t('updateLinuxDebHint', 'Download the .deb package and run: sudo apt install ./{file}').replace('{file}', assetName);
+      } else if (packageKind === 'linux-pacman' && assetName) {
+        hint = t('updateLinuxPacmanHint', 'Download the .pacman package and run: sudo pacman -U ./{file}').replace('{file}', assetName);
+      }
+      updateHint.textContent = hint;
+      updateHint.hidden = !hint;
+    }
+    updateBanner.hidden = false;
   }
 
   function showFontStatus() {
@@ -263,10 +291,16 @@
     } else if (data.type === 'editorFlush' || data.type === 'editorUnfreeze' || data.type === 'editorIntent') {
       if (editor) editor.hostAction(data);
       else if (data.type === 'editorFlush') vscode.postMessage({ type: 'editorFlushed', token: data.token, ok: true });
+    } else if (data.type === 'updateAvailable' && updateBanner) {
+      activeUpdate = data;
+      renderUpdateBanner();
+    } else if (data.type === 'updateHidden' && updateBanner) {
+      activeUpdate = null;
+      renderUpdateBanner();
     } else if (data.type === 'anchor' && typeof data.anchor === 'string') {
       navigation.jumpTo(data.anchor);
     } else if (data.type === 'status' && typeof data.value === 'string') {
-      notify(data.value);
+      notify(data.value, Boolean(data.visible));
     }
   }
 
@@ -290,6 +324,16 @@
   for (const button of recovery?.querySelectorAll('[data-recover]') ?? []) {
     button.addEventListener('click', () => {
       if (recoveredSession) vscode.postMessage({ type: 'editorRecover', session: recoveredSession, action: button.dataset.recover });
+    });
+  }
+  for (const button of updateBanner?.querySelectorAll('[data-update-action]') ?? []) {
+    button.addEventListener('click', () => {
+      if (!activeUpdate) return;
+      vscode.postMessage({
+        type: 'updateAction',
+        action: button.dataset.updateAction,
+        version: activeUpdate.latestVersion,
+      });
     });
   }
   for (const button of document.querySelectorAll('[data-edit-mode]')) {

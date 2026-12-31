@@ -156,5 +156,22 @@
   "widthFull": "پانایی تەواو (١٠٠٪)",
   "widthLegacy": "پانایی جێگیر بە پیکسڵ",
   "widthPercentage": "ڕێژەی دڵخواز",
-  "widthValue": "ڕێژەی پانایی"
+  "widthValue": "ڕێژەی پانایی",
+  "checkForUpdates": "پشکنینی خۆکار بۆ نوێکردنەوەکان",
+  "checkForUpdatesDescription": "پشکنینی خۆکار بۆ وەشانی سەقامگیری نوێتر جارێک لەکاتی دەستپێکردندا.",
+  "checkForUpdatesMenu": "پشکنین بۆ نوێکردنەوەکان",
+  "commandCheckForUpdates": "Md Reader RTL: پشکنین بۆ نوێکردنەوەکان",
+  "updateAction": "نوێکردنەوە",
+  "updateAvailable": "Md Reader RTL {latest} بەردەستە (دامەزراو: {current}).",
+  "updateBannerLabel": "ئاگادارکردنەوەی نوێکردنەوە",
+  "updateDisable": "ناچالاککردنی پشکنینی نوێکردنەوە",
+  "updateDismiss": "داخستنی ئاگادارکردنەوەی نوێکردنەوە",
+  "updateDownload": "داگرتنی نوێکردنەوە",
+  "updateFailed": "نەتوانرا پشکنین بۆ نوێکردنەوە بکرێت. پەیوەندییەکەت بپشکنە و دووبارە هەوڵبدە.",
+  "updateLater": "دواتر",
+  "updateLinuxDebHint": "پاکێجی .deb دابگرە و جێبەجێی بکە: sudo apt install ./{file}",
+  "updateLinuxPacmanHint": "پاکێجی .pacman دابگرە و جێبەجێی بکە: sudo pacman -U ./{file}",
+  "updateReleaseNotes": "تێبینییەکانی وەشان",
+  "updateStoreManaged": "نوێکردنەوەکان لەلایەن Microsoft Store بەڕێوەدەبرێن.",
+  "updateUpToDate": "Md Reader RTL {current} نوێترینە."
 }

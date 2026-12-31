@@ -30,5 +30,7 @@
   "widthFull": "ټول پلنوالی (۱۰۰٪)",
   "widthLegacy": "ثابت پلنوالی په پیکسل",
   "widthPercentage": "خپله سلنه",
-  "widthValue": "د پلنوالي سلنه"
+  "widthValue": "د پلنوالي سلنه",
+  "checkForUpdatesDescription": "په پیل کې یو ځل د نویو ثابتو خپرونو اتومات پلټنه وکړئ.",
+  "commandCheckForUpdates": "Md Reader RTL: د تازه معلوماتو پلټنه"
 }

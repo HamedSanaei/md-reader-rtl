@@ -90,6 +90,7 @@ function runIsolationProbe(targetPath, triggerRender) {
   const output = execFileSync(process.execPath, ['-e', probe, targetPath, triggerRender ? '1' : '0'], {
     cwd: root,
     encoding: 'utf8',
+    env: { ...process.env, MD_READER_DISABLE_UPDATE_CHECK: '1' },
   });
   return JSON.parse(output.trim());
 }

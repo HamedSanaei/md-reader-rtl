@@ -156,5 +156,22 @@
   "widthFull": "مکمل چوڑائی (100٪)",
   "widthLegacy": "مقررہ پکسل چوڑائی",
   "widthPercentage": "حسب ضرورت فیصد",
-  "widthValue": "چوڑائی کا فیصد"
+  "widthValue": "چوڑائی کا فیصد",
+  "checkForUpdates": "اپ ڈیٹس کی خودکار جانچ کریں",
+  "checkForUpdatesDescription": "شروع ہوتے وقت ایک بار نئے مستحکم ریلیز کی خودکار جانچ کریں۔",
+  "checkForUpdatesMenu": "اپ ڈیٹس چیک کریں",
+  "commandCheckForUpdates": "Md Reader RTL: اپ ڈیٹس چیک کریں",
+  "updateAction": "اپ ڈیٹ کریں",
+  "updateAvailable": "Md Reader RTL {latest} دستیاب ہے (نصب شدہ: {current})۔",
+  "updateBannerLabel": "اپ ڈیٹ کی دستیابی",
+  "updateDisable": "اپ ڈیٹ کی جانچ بند کریں",
+  "updateDismiss": "اپ ڈیٹ اطلاع بند کریں",
+  "updateDownload": "اپ ڈیٹ ڈاؤن لوڈ کریں",
+  "updateFailed": "اپ ڈیٹس کی جانچ نہیں ہو سکی۔ اپنا کنکشن چیک کریں اور دوبارہ کوشش کریں۔",
+  "updateLater": "بعد میں",
+  "updateLinuxDebHint": ".deb پیکج ڈاؤن لوڈ کریں اور چلائیں: sudo apt install ./{file}",
+  "updateLinuxPacmanHint": ".pacman پیکج ڈاؤن لوڈ کریں اور چلائیں: sudo pacman -U ./{file}",
+  "updateReleaseNotes": "ریلیز نوٹس",
+  "updateStoreManaged": "اپ ڈیٹس Microsoft Store کے ذریعے منظم کی جاتی ہیں۔",
+  "updateUpToDate": "Md Reader RTL {current} تازہ ترین ہے۔"
 }

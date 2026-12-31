@@ -30,5 +30,7 @@
   "widthFull": "العرض الكامل (١٠٠٪)",
   "widthLegacy": "عرض ثابت بالبكسل",
   "widthPercentage": "نسبة مئوية مخصصة",
-  "widthValue": "نسبة العرض"
+  "widthValue": "نسبة العرض",
+  "checkForUpdatesDescription": "التحقق تلقائيًا من الإصدارات المستقرة الأحدث مرة واحدة عند التشغيل.",
+  "commandCheckForUpdates": "Md Reader RTL: التحقق من التحديثات"
 }

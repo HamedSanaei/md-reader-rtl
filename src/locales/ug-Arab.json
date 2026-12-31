@@ -156,5 +156,22 @@
   "widthFull": "تولۇق كەڭلىك (100٪)",
   "widthLegacy": "مۇقىم پىكسېل كەڭلىكى",
   "widthPercentage": "ئىختىيارى پىرسەنت",
-  "widthValue": "كەڭلىك پىرسەنتى"
+  "widthValue": "كەڭلىك پىرسەنتى",
+  "checkForUpdates": "يېڭىلانمىلارنى ئاپتوماتىك تەكشۈرۈش",
+  "checkForUpdatesDescription": "قوزغالغاندا بىر قېتىم يېڭى مۇقىم نەشرىنى ئاپتوماتىك تەكشۈرىدۇ.",
+  "checkForUpdatesMenu": "يېڭىلانما تەكشۈرۈش",
+  "commandCheckForUpdates": "Md Reader RTL: يېڭىلانما تەكشۈرۈش",
+  "updateAction": "يېڭىلاش",
+  "updateAvailable": "Md Reader RTL {latest} ئېلان قىلىندى (قاچىلانغىنى: {current}).",
+  "updateBannerLabel": "يېڭىلانما ئۇقتۇرۇشى",
+  "updateDisable": "يېڭىلانما تەكشۈرۈشنى تاقاش",
+  "updateDismiss": "يېڭىلانما ئۇقتۇرۇشىنى يېپىش",
+  "updateDownload": "يېڭىلانمىنى چۈشۈرۈش",
+  "updateFailed": "يېڭىلانمىنى تەكشۈرگىلى بولمىدى. تور ئۇلىنىشىڭىزنى تەكشۈرۈپ قايتا سىناڭ.",
+  "updateLater": "كېيىنرەك",
+  "updateLinuxDebHint": ".deb بولىقىنى چۈشۈرۈپ ئىجرا قىلىڭ: sudo apt install ./{file}",
+  "updateLinuxPacmanHint": ".pacman بولىقىنى چۈشۈرۈپ ئىجرا قىلىڭ: sudo pacman -U ./{file}",
+  "updateReleaseNotes": "نەشر خاتىرىسى",
+  "updateStoreManaged": "يېڭىلانمىلار Microsoft Store تەرىپىدىن باشقۇرۇلىدۇ.",
+  "updateUpToDate": "Md Reader RTL {current} ئەڭ يېڭى نەشرى."
 }

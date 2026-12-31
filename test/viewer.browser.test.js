@@ -257,3 +257,92 @@ test('webview navigation, multilingual search, controls and accessible themes', 
   assert.match(retry.diagrams[0].payload, /^data:image\/svg\+xml;base64,/);
   assert.deepEqual(pageErrors, []);
 });
+
+test('desktop update banner is non-blocking, focus-safe, localized, accessible, and wires opt-out actions', { timeout: 45_000 }, async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE || undefined, args: ['--no-sandbox'] });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: { width: 1000, height: 640 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    window.posts = [];
+    window.MdReaderHost = {
+      isDesktop: true,
+      postMessage: (message) => window.posts.push(message),
+      onMessage: (listener) => { window.sendHost = listener; },
+      getState: () => ({}),
+      setState: () => {},
+    };
+  });
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/') {
+      await route.fulfill({ contentType: 'text/html; charset=utf-8', body: shell({
+        host: 'desktop', css, js, navigation, diagrams, nonce,
+        csp: "default-src 'none'; script-src 'nonce-" + nonce + "' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'",
+      }) });
+    } else if ([css, js, navigation].includes(url.pathname)) {
+      await route.fulfill({ contentType: url.pathname === css ? 'text/css' : 'text/javascript',
+        body: await fs.readFile(path.join(media, url.pathname.slice(1))) });
+    } else if (['/fonts/Vazirmatn-Variable.woff2', '/fonts/Dastkhat-Variable.woff2'].includes(url.pathname)) {
+      await route.fulfill({ contentType: 'font/woff2', body: await fs.readFile(path.join(media, url.pathname.slice(1))) });
+    } else {
+      await route.fulfill({ status: 404 });
+    }
+  });
+  await page.goto(origin);
+  await page.waitForFunction(() => window.posts.some((m) => m.type === 'ready'));
+  await page.evaluate((payload) => window.sendHost(payload), {
+    type: 'render', revision: 1, ...settings, checkForUpdates: true, ui: languagePayload('en'), ...render('# Hello\n\nBody text'),
+  });
+  await page.locator('#content h1').waitFor();
+  await page.locator('#content').focus();
+  assert.equal(await page.locator('#update-banner').isHidden(), true);
+
+  // Receiving updateAvailable shows banner WITHOUT stealing focus from document.
+  await page.evaluate(() => window.sendHost({
+    type: 'updateAvailable',
+    currentVersion: '0.3.0',
+    latestVersion: '0.4.0',
+    packageKind: 'linux-deb',
+    assetName: 'MdReaderRTL-0.4.0-linux-x64.deb',
+  }));
+  await page.locator('#update-banner').waitFor({ state: 'visible' });
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'content', 'update banner must not steal focus');
+  assert.match(await page.locator('#update-message').textContent(), /0\.4\.0.*0\.3\.0/);
+  assert.match(await page.locator('#update-hint').textContent(), /sudo apt install \.\/MdReaderRTL-0\.4\.0-linux-x64\.deb/);
+
+  // Accessible in both light and dark themes.
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((payload) => window.sendHost(payload), {
+      type: 'settings', ...settings, appearance: theme, checkForUpdates: true, ui: languagePayload('en'),
+    });
+    await page.locator(`body[data-appearance="${theme}"]`).waitFor();
+    const scan = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+    assert.deepEqual(scan.violations.map(({ id }) => id), []);
+  }
+
+  // Live language switch updates banner copy cleanly.
+  await page.evaluate((payload) => window.sendHost(payload), {
+    type: 'settings', ...settings, checkForUpdates: true, ui: languagePayload('fa'),
+  });
+  await page.locator('html[lang="fa"]').waitFor();
+  assert.match(await page.locator('#update-message').textContent(), /0\.4\.0/);
+
+  // Action buttons post exact validated updateAction payloads.
+  for (const action of ['open', 'notes', 'later', 'disable', 'dismiss']) {
+    await page.locator(`#update-banner button[data-update-action="${action}"]`).click();
+    assert.deepEqual(await page.evaluate(() => window.posts.at(-1)), { type: 'updateAction', action, version: '0.4.0' });
+  }
+  await page.evaluate(() => window.sendHost({ type: 'updateHidden' }));
+  assert.equal(await page.locator('#update-banner').isHidden(), true);
+
+  // Settings General checkbox controls checkForUpdates.
+  await page.locator('#settings-open').click();
+  const checkbox = page.locator('#reader-settings input[data-preference="checkForUpdates"]');
+  assert.equal(await checkbox.isChecked(), true);
+  await checkbox.uncheck();
+  assert.deepEqual(await page.evaluate(() => window.posts.at(-1)), { type: 'setPreferences', value: { checkForUpdates: false } });
+  assert.deepEqual(errors, []);
+});

@@ -156,5 +156,22 @@
   "widthFull": "ފުރިހަމަ ފުޅާމިން (100٪)",
   "widthLegacy": "ފިކްސްޑް ޕިކްސެލް ފުޅާމިން",
   "widthPercentage": "އަމިއްލަ ޕަސެންޓެޖް",
-  "widthValue": "ފުޅާމިނުގެ ޕަސެންޓެޖް"
+  "widthValue": "ފުޅާމިނުގެ ޕަސެންޓެޖް",
+  "checkForUpdates": "އަޕްޑޭޓްތައް އޮޓޯއިން ޗެކްކުރޭ",
+  "checkForUpdatesDescription": "އެޕް ހުޅުވާއިރު އެއްފަހަރު އާ ސްޓޭބަލް ވާޝަންތައް އޮޓޯއިން ޗެކްކުރޭ.",
+  "checkForUpdatesMenu": "އަޕްޑޭޓްތައް ޗެކްކުރޭ",
+  "commandCheckForUpdates": "Md Reader RTL: އަޕްޑޭޓްތައް ޗެކްކުރޭ",
+  "updateAction": "އަޕްޑޭޓް",
+  "updateAvailable": "Md Reader RTL {latest} ލިބެން އެބަހުރި (އިންސްޓޯލް: {current}).",
+  "updateBannerLabel": "އަޕްޑޭޓް ނޯޓިފިކޭޝަން",
+  "updateDisable": "އަޕްޑޭޓް ޗެކްކުރުން ހުއްޓުވާ",
+  "updateDismiss": "އަޕްޑޭޓް ނޯޓިފިކޭޝަން ބަންދުކުރޭ",
+  "updateDownload": "އަޕްޑޭޓް ޑައުންލޯޑްކުރޭ",
+  "updateFailed": "އަޕްޑޭޓްތައް ޗެކްނުކުރެވުނު. ކަނެކްޝަން ޗެކްކޮށްފައި އަލުން މަސައްކަތްކުރޭ.",
+  "updateLater": "ފަހުން",
+  "updateLinuxDebHint": ".deb ޕެކޭޖް ޑައުންލޯޑްކޮށް ހިންގާ: sudo apt install ./{file}",
+  "updateLinuxPacmanHint": ".pacman ޕެކޭޖް ޑައުންލޯޑްކޮށް ހިންގާ: sudo pacman -U ./{file}",
+  "updateReleaseNotes": "ރިލީޒް ނޯޓްސް",
+  "updateStoreManaged": "އަޕްޑޭޓްތައް ބަލަހައްޓަނީ Microsoft Store އިން.",
+  "updateUpToDate": "Md Reader RTL {current} އަކީ އެންމެ ފަހުގެ ވާޝަން."
 }

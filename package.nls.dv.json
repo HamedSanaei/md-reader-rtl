@@ -30,5 +30,7 @@
   "widthFull": "ފުރިހަމަ ފުޅާމިން (100٪)",
   "widthLegacy": "ފިކްސްޑް ޕިކްސެލް ފުޅާމިން",
   "widthPercentage": "އަމިއްލަ ޕަސެންޓެޖް",
-  "widthValue": "ފުޅާމިނުގެ ޕަސެންޓެޖް"
+  "widthValue": "ފުޅާމިނުގެ ޕަސެންޓެޖް",
+  "checkForUpdatesDescription": "އެޕް ހުޅުވާއިރު އެއްފަހަރު އާ ސްޓޭބަލް ވާޝަންތައް އޮޓޯއިން ޗެކްކުރޭ.",
+  "commandCheckForUpdates": "Md Reader RTL: އަޕްޑޭޓްތައް ޗެކްކުރޭ"
 }

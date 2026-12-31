@@ -30,5 +30,7 @@
   "widthFull": "تمام‌عرض (۱۰۰٪)",
   "widthLegacy": "عرض ثابت به پیکسل",
   "widthPercentage": "درصد دلخواه",
-  "widthValue": "درصد عرض"
+  "widthValue": "درصد عرض",
+  "checkForUpdatesDescription": "بررسی خودکار انتشارهای پایدار جدیدتر یک بار هنگام اجرا.",
+  "commandCheckForUpdates": "Md Reader RTL: بررسی به‌روزرسانی‌ها"
 }

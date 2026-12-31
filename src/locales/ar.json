@@ -225,5 +225,22 @@
   "widthFull": "العرض الكامل (١٠٠٪)",
   "widthLegacy": "عرض ثابت بالبكسل",
   "widthPercentage": "نسبة مئوية مخصصة",
-  "widthValue": "نسبة العرض"
+  "widthValue": "نسبة العرض",
+  "checkForUpdates": "التحقق من التحديثات تلقائيًا",
+  "checkForUpdatesDescription": "التحقق تلقائيًا من الإصدارات المستقرة الأحدث مرة واحدة عند التشغيل.",
+  "checkForUpdatesMenu": "التحقق من التحديثات",
+  "commandCheckForUpdates": "Md Reader RTL: التحقق من التحديثات",
+  "updateAction": "تحديث",
+  "updateAvailable": "يتوفر الإصدار {latest} من Md Reader RTL (المثبت: {current}).",
+  "updateBannerLabel": "إشعار التحديث",
+  "updateDisable": "تعطيل التحقق من التحديثات",
+  "updateDismiss": "إغلاق إشعار التحديث",
+  "updateDownload": "تنزيل التحديث",
+  "updateFailed": "تعذر التحقق من التحديثات. تحقق من اتصالك وحاول مرة أخرى.",
+  "updateLater": "لاحقًا",
+  "updateLinuxDebHint": "نزّل حزمة .deb ثم شغّل: sudo apt install ./{file}",
+  "updateLinuxPacmanHint": "نزّل حزمة .pacman ثم شغّل: sudo pacman -U ./{file}",
+  "updateReleaseNotes": "ملاحظات الإصدار",
+  "updateStoreManaged": "تتم إدارة التحديثات عبر Microsoft Store.",
+  "updateUpToDate": "الإصدار {current} من Md Reader RTL محدث."
 }

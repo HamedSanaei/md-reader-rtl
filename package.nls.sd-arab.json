@@ -30,5 +30,7 @@
   "widthFull": "پوري ويڪر (100٪)",
   "widthLegacy": "پڪسل ۾ مقرر ويڪر",
   "widthPercentage": "پنهنجي پسند جو سيڪڙو",
-  "widthValue": "ويڪر جو سيڪڙو"
+  "widthValue": "ويڪر جو سيڪڙو",
+  "checkForUpdatesDescription": "شروع ٿيڻ تي هڪ ڀيرو نون مستحڪم جاري ڪيل ورجن جي خودڪار جاچ ڪريو.",
+  "commandCheckForUpdates": "Md Reader RTL: اپڊيٽس جي جاچ ڪريو"
 }

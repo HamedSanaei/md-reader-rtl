@@ -21,6 +21,7 @@ async function launchPackaged(args, userDataDir) {
   const app = await electron.launch({
     executablePath: packagedExe,
     args: [`--user-data-dir=${userDataDir}`, ...args],
+    env: { ...process.env, MD_READER_DISABLE_UPDATE_CHECK: process.env.MD_READER_DISABLE_UPDATE_CHECK ?? '1' },
     timeout: 30_000,
   });
   const page = await app.firstWindow();

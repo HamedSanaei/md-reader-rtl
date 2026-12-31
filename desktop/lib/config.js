@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { APPEARANCES, MODES } = require('../../src/policy');
 const { FONT_SIZE, MAX_FONT, MIN_FONT, readerSettings, validPreference, defaults: preferenceDefaults } = require('../../src/settings');
+const { isTrustedReleaseUrl, parseStableVersion } = require('../../src/updates');
 
 const MAX_SAVED_MODES = 200;
 
@@ -11,6 +12,23 @@ function defaults() {
   return {
     ...preferenceDefaults,
     modes: {},
+    lastDismissedUpdateVersion: null,
+    updateCache: null,
+  };
+}
+
+function sanitizeUpdateCache(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const parsed = parseStableVersion(raw.latestVersion);
+  const etag = typeof raw.etag === 'string' && raw.etag.length > 0 && raw.etag.length <= 256 ? raw.etag : null;
+  if (!parsed && !etag) return null;
+  return {
+    etag,
+    latestVersion: parsed ? parsed.version : null,
+    downloadUrl: isTrustedReleaseUrl(raw.downloadUrl) ? raw.downloadUrl : null,
+    releaseNotesUrl: isTrustedReleaseUrl(raw.releaseNotesUrl) ? raw.releaseNotesUrl : null,
+    packageKind: ['windows-installer', 'linux-deb', 'linux-pacman', 'release-page'].includes(raw.packageKind) ? raw.packageKind : null,
+    assetName: typeof raw.assetName === 'string' && /^[A-Za-z0-9._-]{1,120}$/.test(raw.assetName) ? raw.assetName : null,
   };
 }
 
@@ -31,9 +49,13 @@ function sanitizeStored(raw) {
       .slice(-MAX_SAVED_MODES);
     for (const [key, value] of entries) modes[key] = value;
   }
+  const dismissed = parseStableVersion(raw.lastDismissedUpdateVersion)?.version || null;
+  const updateCache = sanitizeUpdateCache(raw.updateCache);
   return {
     ...base,
     modes,
+    lastDismissedUpdateVersion: dismissed,
+    updateCache,
   };
 }
 
@@ -97,6 +119,17 @@ class DesktopConfigStore {
   setAppearance(appearance) {
     if (!APPEARANCES.includes(appearance)) return;
     this.data.appearance = appearance;
+    this.save();
+  }
+
+  setDismissedUpdateVersion(version) {
+    const parsed = parseStableVersion(version);
+    this.data.lastDismissedUpdateVersion = parsed ? parsed.version : null;
+    this.save();
+  }
+
+  setUpdateCache(cache) {
+    this.data.updateCache = sanitizeUpdateCache(cache);
     this.save();
   }
 }

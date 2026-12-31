@@ -30,5 +30,7 @@
   "widthFull": "Full width (100%)",
   "widthLegacy": "Fixed pixel width",
   "widthPercentage": "Custom percentage",
-  "widthValue": "Width percentage"
+  "widthValue": "Width percentage",
+  "checkForUpdatesDescription": "Check automatically for newer stable releases once on startup.",
+  "commandCheckForUpdates": "Md Reader RTL: Check for Updates"
 }

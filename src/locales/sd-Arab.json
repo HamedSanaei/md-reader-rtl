@@ -156,5 +156,22 @@
   "widthFull": "پوري ويڪر (100٪)",
   "widthLegacy": "پڪسل ۾ مقرر ويڪر",
   "widthPercentage": "پنهنجي پسند جو سيڪڙو",
-  "widthValue": "ويڪر جو سيڪڙو"
+  "widthValue": "ويڪر جو سيڪڙو",
+  "checkForUpdates": "اپڊيٽس لاءِ خودڪار جاچ ڪريو",
+  "checkForUpdatesDescription": "شروع ٿيڻ تي هڪ ڀيرو نون مستحڪم جاري ڪيل ورجن جي خودڪار جاچ ڪريو.",
+  "checkForUpdatesMenu": "اپڊيٽس جي جاچ ڪريو",
+  "commandCheckForUpdates": "Md Reader RTL: اپڊيٽس جي جاچ ڪريو",
+  "updateAction": "اپڊيٽ ڪريو",
+  "updateAvailable": "Md Reader RTL {latest} موجود آهي (نصب ٿيل: {current}).",
+  "updateBannerLabel": "اپڊيٽ جي اطلاع",
+  "updateDisable": "اپڊيٽ جاچ بند ڪريو",
+  "updateDismiss": "اپڊيٽ اطلاع بند ڪريو",
+  "updateDownload": "اپڊيٽ ڊائونلوڊ ڪريو",
+  "updateFailed": "اپڊيٽس جي جاچ نه ٿي سگهي. پنھنجو ڪنيڪشن چيڪ ڪري ٻيھر ڪوشش ڪريو.",
+  "updateLater": "بعد ۾",
+  "updateLinuxDebHint": ".deb پيڪيج ڊائونلوڊ ڪريو ۽ ھلايو: sudo apt install ./{file}",
+  "updateLinuxPacmanHint": ".pacman پيڪيج ڊائونلوڊ ڪريو ۽ ھلايو: sudo pacman -U ./{file}",
+  "updateReleaseNotes": "رليز نوٽس",
+  "updateStoreManaged": "اپڊيٽس Microsoft Store ذريعي منظم ٿين ٿيون.",
+  "updateUpToDate": "Md Reader RTL {current} جديد ترين آھي."
 }

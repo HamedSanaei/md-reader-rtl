@@ -225,5 +225,22 @@
   "widthFull": "Full width (100%)",
   "widthLegacy": "Fixed pixel width",
   "widthPercentage": "Custom percentage",
-  "widthValue": "Width percentage"
+  "widthValue": "Width percentage",
+  "checkForUpdates": "Check for updates automatically",
+  "checkForUpdatesDescription": "Check automatically for newer stable releases once on startup.",
+  "checkForUpdatesMenu": "Check for Updates",
+  "commandCheckForUpdates": "Md Reader RTL: Check for Updates",
+  "updateAction": "Update",
+  "updateAvailable": "Md Reader RTL {latest} is available (installed: {current}).",
+  "updateBannerLabel": "Update availability",
+  "updateDisable": "Disable update checks",
+  "updateDismiss": "Dismiss update notification",
+  "updateDownload": "Download update",
+  "updateFailed": "Could not check for updates. Check your connection and try again.",
+  "updateLater": "Later",
+  "updateLinuxDebHint": "Download the .deb package and run: sudo apt install ./{file}",
+  "updateLinuxPacmanHint": "Download the .pacman package and run: sudo pacman -U ./{file}",
+  "updateReleaseNotes": "Release notes",
+  "updateStoreManaged": "Updates are managed by Microsoft Store.",
+  "updateUpToDate": "Md Reader RTL {current} is up to date."
 }

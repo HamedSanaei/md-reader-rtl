@@ -15,7 +15,11 @@ const languages = Object.freeze({
   'ks-Arab': { name: 'کٲشُر', dir: 'rtl', preview: true },
   dv: { name: 'ދިވެހި', dir: 'rtl', preview: true },
 });
-const nativeMessageKeys = ['actionFailed', 'changed', 'copied', 'linkedMissing', 'printBrowser'];
+const nativeMessageKeys = [
+  'actionFailed', 'changed', 'copied', 'linkedMissing', 'printBrowser',
+  'updateAvailable', 'updateAction', 'updateReleaseNotes', 'updateLater',
+  'updateDisable', 'updateUpToDate', 'updateFailed',
+];
 const catalogs = new Map();
 const interfaces = new Map();
 

@@ -77,7 +77,7 @@ async function main() {
   const extraArgs = process.env.MD_READER_LINUX_EXTRA_ARGS
     ? process.env.MD_READER_LINUX_EXTRA_ARGS.split(' ').filter(Boolean)
     : [];
-  const childEnv = { ...process.env };
+  const childEnv = { ...process.env, MD_READER_DISABLE_UPDATE_CHECK: '1' };
   delete childEnv.ELECTRON_RUN_AS_NODE;
 
   const child = spawn(binary, [

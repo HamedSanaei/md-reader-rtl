@@ -9,6 +9,7 @@ const { localPaths } = require('./resources');
 const { defaults, validPreference, readerSettings, FONT_SIZE, MIN_FONT, MAX_FONT } = require('./settings');
 const { languagePayload, localization } = require('./i18n');
 const { PrintFiles } = require('./print');
+const { EXTENSION_ID, checkMarketplaceUpdate, isTrustedReleaseUrl, shouldNotifyUpdate } = require('./updates');
 
 const VIEW_TYPE = 'mdReaderRtl.viewer';
 const RENDER_DELAY_MS = 150;
@@ -16,7 +17,10 @@ const MARKDOWN_FILE = /\.(md|markdown)$/i;
 const sourceUris = new Set(); // Selected text tabs stay text until that tab closes.
 const MAX_RECOVERY_SESSIONS = 24;
 const MAX_DOCUMENT_SESSIONS = 4;
+const UPDATE_DISMISSED_KEY = 'lastDismissedUpdateVersion';
+const UPDATE_CACHE_KEY = 'updateCheckCache';
 let renderer;
+let startupUpdateChecked = false;
 
 function loadRenderer() {
   renderer ??= require('./render');
@@ -133,6 +137,10 @@ class Provider {
   async setPreferences(config, values) {
     for (const [key, value] of Object.entries(values)) {
       if (!validPreference(key, value)) continue;
+      if (key === 'checkForUpdates') {
+        await config.update(key, value, vscode.ConfigurationTarget.Global);
+        continue;
+      }
       const scope = config.inspect(key);
       const target = scope?.workspaceFolderValue !== undefined ? vscode.ConfigurationTarget.WorkspaceFolder :
         scope?.workspaceValue !== undefined ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;
@@ -822,6 +830,97 @@ function activeTabUri() {
   return input && input.uri instanceof vscode.Uri ? input.uri : undefined;
 }
 
+function currentExtensionVersion(context) {
+  const fromContext = context?.extension?.packageJSON?.version;
+  if (typeof fromContext === 'string' && fromContext) return fromContext;
+  try {
+    return JSON.parse(fs.readFileSync(vscode.Uri.joinPath(context.extensionUri, 'package.json').fsPath, 'utf8')).version;
+  } catch {
+    return '';
+  }
+}
+
+function localizedMessage(provider, key) {
+  const config = vscode.workspace.getConfiguration('mdReaderRtl');
+  const language = config.get('language', 'auto');
+  const settings = { language, ui: languagePayload(language, vscode.env?.language) };
+  return provider.hostMessage(settings, key);
+}
+
+async function runUpdateCheck(context, provider, { manual = false, fetchImpl } = {}) {
+  const config = vscode.workspace.getConfiguration('mdReaderRtl');
+  if (!manual) {
+    if (startupUpdateChecked || process.env.MD_READER_DISABLE_UPDATE_CHECK === '1') return null;
+    if (!config.get('checkForUpdates', true)) return null;
+    startupUpdateChecked = true;
+  }
+  const currentVersion = currentExtensionVersion(context);
+  if (!currentVersion) return null;
+  const cached = context.globalState.get(UPDATE_CACHE_KEY, null);
+  const result = await checkMarketplaceUpdate({
+    currentVersion,
+    etag: cached?.etag,
+    cached,
+    fetchImpl,
+  });
+
+  if (result.status === 'update-available' || result.status === 'up-to-date') {
+    await context.globalState.update(UPDATE_CACHE_KEY, {
+      etag: result.etag || cached?.etag || null,
+      latestVersion: result.latestVersion,
+    });
+  }
+
+  if (result.status === 'error') {
+    if (manual) {
+      await vscode.window.showWarningMessage(localizedMessage(provider, 'updateFailed'));
+    }
+    return result;
+  }
+
+  if (result.status === 'up-to-date') {
+    if (manual) {
+      const text = localizedMessage(provider, 'updateUpToDate').replace('{current}', currentVersion);
+      await vscode.window.showInformationMessage(text);
+    }
+    return result;
+  }
+
+  const dismissedVersion = context.globalState.get(UPDATE_DISMISSED_KEY, null);
+  if (!shouldNotifyUpdate({ result, dismissedVersion, manual })) {
+    return result;
+  }
+
+  const message = localizedMessage(provider, 'updateAvailable')
+    .replace('{latest}', result.latestVersion)
+    .replace('{current}', currentVersion);
+  const updateLabel = localizedMessage(provider, 'updateAction');
+  const notesLabel = localizedMessage(provider, 'updateReleaseNotes');
+  const laterLabel = localizedMessage(provider, 'updateLater');
+  const disableLabel = localizedMessage(provider, 'updateDisable');
+  const choice = await vscode.window.showInformationMessage(message, updateLabel, notesLabel, laterLabel, disableLabel);
+
+  if (choice === updateLabel) {
+    try {
+      await vscode.commands.executeCommand('extension.open', EXTENSION_ID);
+    } catch {
+      if (isTrustedReleaseUrl(result.actionUrl)) {
+        await vscode.env.openExternal(vscode.Uri.parse(result.actionUrl));
+      }
+    }
+  } else if (choice === notesLabel) {
+    if (isTrustedReleaseUrl(result.releaseNotesUrl)) {
+      await vscode.env.openExternal(vscode.Uri.parse(result.releaseNotesUrl));
+    }
+  } else if (choice === disableLabel) {
+    await config.update('checkForUpdates', false, vscode.ConfigurationTarget.Global);
+  } else {
+    // Selecting Later or dismissing the notification remembers this version without disabling future checks.
+    await context.globalState.update(UPDATE_DISMISSED_KEY, result.latestVersion);
+  }
+  return result;
+}
+
 function activate(context) {
   const provider = new Provider(context);
   context.subscriptions.push(
@@ -839,6 +938,7 @@ function activate(context) {
     }),
     vscode.commands.registerCommand('mdReaderRtl.visualUndo', () => provider.runVisualHistoryCommand('editorUndo')),
     vscode.commands.registerCommand('mdReaderRtl.visualRedo', () => provider.runVisualHistoryCommand('editorRedo')),
+    vscode.commands.registerCommand('mdReaderRtl.checkForUpdates', () => runUpdateCheck(context, provider, { manual: true })),
     vscode.window.tabGroups.onDidChangeTabs((event) => {
       provider.pruneFileSessions();
       provider.syncVisualContext();
@@ -850,10 +950,13 @@ function activate(context) {
     const tab = group.activeTab;
     if (tab && isMarkdownTextTab(tab)) switchToViewer(tab.input.uri, group.viewColumn);
   }
+  // Perform at most one non-blocking startup update check per extension-host process.
+  void runUpdateCheck(context, provider, { manual: false }).catch(() => {});
   return {
     getLastRender: () => provider.lastRender,
     isRendererLoaded: () => Boolean(renderer),
     getVisualContext: () => ({ ...provider.lastVisualContext }),
+    checkForUpdates: (options) => runUpdateCheck(context, provider, options),
   };
 }
 

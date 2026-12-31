@@ -156,5 +156,22 @@
   "widthFull": "ټول پلنوالی (۱۰۰٪)",
   "widthLegacy": "ثابت پلنوالی په پیکسل",
   "widthPercentage": "خپله سلنه",
-  "widthValue": "د پلنوالي سلنه"
+  "widthValue": "د پلنوالي سلنه",
+  "checkForUpdates": "د تازه معلوماتو اتومات پلټنه",
+  "checkForUpdatesDescription": "په پیل کې یو ځل د نویو ثابتو خپرونو اتومات پلټنه وکړئ.",
+  "checkForUpdatesMenu": "د تازه معلوماتو پلټنه",
+  "commandCheckForUpdates": "Md Reader RTL: د تازه معلوماتو پلټنه",
+  "updateAction": "تازه کول",
+  "updateAvailable": "Md Reader RTL {latest} شتون لري (نصب شوی: {current}).",
+  "updateBannerLabel": "د تازه کولو خبرتیا",
+  "updateDisable": "د تازه معلوماتو پلټنه بنده کړئ",
+  "updateDismiss": "د تازه کولو خبرتیا وتړئ",
+  "updateDownload": "تازه کول ډاونلوډ کړئ",
+  "updateFailed": "د تازه معلوماتو پلټنه ونه شوه. خپله اړیکه وګورئ او بیا هڅه وکړئ.",
+  "updateLater": "وروسته",
+  "updateLinuxDebHint": "د .deb بسته ډاونلوډ کړئ او اجرا کړئ: sudo apt install ./{file}",
+  "updateLinuxPacmanHint": "د .pacman بسته ډاونلوډ کړئ او اجرا کړئ: sudo pacman -U ./{file}",
+  "updateReleaseNotes": "د خپرونې یادښتونه",
+  "updateStoreManaged": "تازه کول د Microsoft Store له لارې اداره کېږي.",
+  "updateUpToDate": "Md Reader RTL {current} تازه دی."
 }
