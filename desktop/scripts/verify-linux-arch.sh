@@ -29,7 +29,7 @@ echo "${INSTALL_SCRIPT}" | grep -q "post_upgrade"
 echo "${INSTALL_SCRIPT}" | grep -q "post_remove"
 
 echo "==> Preparing Arch test dependencies and unprivileged user"
-pacman -Sy --noconfirm --needed xorg-server-xvfb desktop-file-utils shared-mime-info xdg-utils which
+pacman -Syu --noconfirm --needed xorg-server-xvfb desktop-file-utils shared-mime-info xdg-utils which
 if ! id -u mdtester >/dev/null 2>&1; then
   useradd -m -s /bin/bash mdtester
 fi
