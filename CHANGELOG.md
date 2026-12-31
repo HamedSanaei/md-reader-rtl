@@ -1,8 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.3.1
 
-- Removed the white border around the VS Code, Windows, and Microsoft Store icons while preserving the white pages of the book (#40).
+- Added scoped Visual Markdown Undo/Redo commands and editor menus, reusing the existing per-document history.
+- Added x86_64 Debian and Arch Linux packages for the standalone reader, with install, launch, upgrade, uninstall, sandbox, and checksum verification.
+- Added non-blocking update checks and notifications for VS Code and the standalone desktop app, while preserving Microsoft Store-managed updates.
+- Improved native dropdown contrast in Dark mode, Files breadcrumb spacing and wrapping, and the accessible temporary reader zoom indicator.
+- Removed unwanted white margins from application icons and regenerated the Windows ICO and Microsoft Store visual assets from the canonical source.
 
 ## 0.3.0
 

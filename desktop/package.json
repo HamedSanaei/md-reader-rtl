@@ -1,7 +1,7 @@
 {
   "name": "md-reader-rtl-desktop",
   "productName": "Md Reader RTL",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Standalone offline Markdown reader for Persian, Arabic, and mixed RTL/LTR technical documents.",
   "desktopName": "md-reader-rtl.desktop",
   "license": "MIT",
