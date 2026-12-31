@@ -4,6 +4,8 @@
   "codeFontDescription": "نصب کٔرمٕتۍ کوڈ فونٹن ہُنٛد ناو کاما سۭتۍ جُدا کٔرِو۔ خٲلی قدر چھُ ایڈِٹرُک یکساں کھجار فونٹ استعمال کران۔",
   "commandEdit": "Md Reader RTL: ماخذ ایڈِٹ کٔرِو",
   "commandOpen": "Md Reader RTL: رِیڈر مَنٛز کھولِو",
+  "commandVisualRedo": "Md Reader RTL: بَصَری رِی ڈو",
+  "commandVisualUndo": "Md Reader RTL: بَصَری اَن ڈو",
   "customFont": "پَنُن نصب کٔرمُت فونٹ",
   "dark": "سیاہ",
   "dastkhat": "دست‌خط",
@@ -28,5 +30,7 @@
   "widthFull": "مکمل کھجار (100٪)",
   "widthLegacy": "مُقَرَر کھجار پِکسَلَن مَنٛز",
   "widthPercentage": "پَنٕنۍ فیصَدی",
-  "widthValue": "کھجارٕچ فیصَدی"
+  "widthValue": "کھجارٕچ فیصَدی",
+  "checkForUpdatesDescription": "شروع گژھنہٕ وِزِ اکہِ لَٹہِ نٔوؠ مستحکم ریلیز خودکار چیک کٔرِو۔",
+  "commandCheckForUpdates": "Md Reader RTL: اپڈیٹس چیک کٔرِو"
 }

@@ -24,6 +24,8 @@ const { FONT_SIZE } = require('../src/settings');
 const { shell: renderShellHtml } = require('../src/shell');
 const { printPage } = require('../src/print');
 const { isDiagramImage } = require('../src/diagram-policy');
+const { isTrustedReleaseUrl, shouldNotifyUpdate } = require('../src/updates');
+const { checkGitHubDesktopUpdate, detectLinuxDistro } = require('./lib/updates');
 const { DesktopConfigStore } = require('./lib/config');
 const {
   APP_INDEX_URL,
@@ -72,6 +74,133 @@ const editSessions = new Map();
 const printSnapshots = new Map();
 let configStore;
 let nextWindowId = 1;
+let startupUpdateChecked = false;
+let activeUpdateNotification = null;
+let linuxDistroCache = null;
+
+function readLinuxDistro() {
+  if (process.platform !== 'linux') return 'unknown';
+  if (linuxDistroCache !== null) return linuxDistroCache;
+  try {
+    linuxDistroCache = detectLinuxDistro(fs.readFileSync('/etc/os-release', 'utf8'));
+  } catch {
+    linuxDistroCache = 'unknown';
+  }
+  return linuxDistroCache;
+}
+
+function broadcast(payload) {
+  for (const entry of windows.values()) {
+    if (entry.ready) send(entry, payload);
+  }
+}
+
+async function runDesktopUpdateCheck({ manual = false, target, fetchImpl } = {}) {
+  if (!configStore) return null;
+  if (!manual) {
+    if (startupUpdateChecked || process.env.MD_READER_DISABLE_UPDATE_CHECK === '1') return null;
+    if (!configStore.data.checkForUpdates) return null;
+    startupUpdateChecked = true;
+  }
+  const currentVersion = app.getVersion();
+  const cached = configStore.data.updateCache;
+  const result = await checkGitHubDesktopUpdate({
+    currentVersion,
+    etag: cached?.etag,
+    cached,
+    platform: process.platform,
+    arch: process.arch,
+    linuxDistro: readLinuxDistro(),
+    isWindowsStore: Boolean(process.windowsStore),
+    fetchImpl,
+  });
+
+  if (result.status === 'managed') {
+    if (manual) send(target, { type: 'status', value: desktopLocale().t('updateStoreManaged'), visible: true });
+    return result;
+  }
+
+  if (result.status === 'update-available' || result.status === 'up-to-date') {
+    safeSavePreference(null, () => configStore.setUpdateCache({
+      etag: result.etag || cached?.etag || null,
+      latestVersion: result.latestVersion,
+      downloadUrl: result.downloadUrl || cached?.downloadUrl || null,
+      releaseNotesUrl: result.releaseNotesUrl || cached?.releaseNotesUrl || null,
+      packageKind: result.packageKind || cached?.packageKind || null,
+      assetName: result.assetName || cached?.assetName || null,
+    }));
+  }
+
+  if (result.status === 'error') {
+    if (manual) send(target, { type: 'status', value: desktopLocale().t('updateFailed'), visible: true });
+    return result;
+  }
+
+  if (result.status === 'up-to-date' || result.status === 'ignored') {
+    if (manual) {
+      send(target, {
+        type: 'status',
+        value: desktopLocale().t('updateUpToDate').replace('{current}', currentVersion),
+        visible: true,
+      });
+    }
+    return result;
+  }
+
+  const dismissedVersion = configStore.data.lastDismissedUpdateVersion;
+  if (!shouldNotifyUpdate({ result, dismissedVersion, manual })) {
+    return result;
+  }
+
+  activeUpdateNotification = {
+    currentVersion,
+    latestVersion: result.latestVersion,
+    downloadUrl: result.downloadUrl,
+    releaseNotesUrl: result.releaseNotesUrl,
+    packageKind: result.packageKind,
+    assetName: result.assetName,
+  };
+  broadcast({ type: 'updateAvailable', ...activeUpdateNotification });
+  return result;
+}
+
+async function handleUpdateAction(state, message) {
+  const version = message.version || activeUpdateNotification?.latestVersion;
+  if (message.action === 'open') {
+    const url = activeUpdateNotification?.downloadUrl;
+    if (isTrustedReleaseUrl(url)) {
+      try {
+        await electronShell.openExternal(url);
+      } catch {
+        status(state, 'externalFailed');
+      }
+    }
+    return;
+  }
+  if (message.action === 'notes') {
+    const url = activeUpdateNotification?.releaseNotesUrl;
+    if (isTrustedReleaseUrl(url)) {
+      try {
+        await electronShell.openExternal(url);
+      } catch {
+        status(state, 'externalFailed');
+      }
+    }
+    return;
+  }
+  if (message.action === 'later' || message.action === 'dismiss') {
+    if (version) safeSavePreference(state, () => configStore.setDismissedUpdateVersion(version));
+    activeUpdateNotification = null;
+    broadcast({ type: 'updateHidden' });
+    return;
+  }
+  if (message.action === 'disable') {
+    safeSavePreference(state, () => configStore.setPreferences({ checkForUpdates: false }));
+    activeUpdateNotification = null;
+    broadcast({ type: 'updateHidden' });
+    for (const entry of windows.values()) sendSettingsUpdate(entry);
+  }
+}
 
 function desktopLocale() {
   return localization(configStore?.data.language, app.getPreferredSystemLanguages()[0] || app.getLocale());
@@ -862,6 +991,9 @@ function registerIpc() {
           } else {
             sendSettingsUpdate(state);
           }
+          if (activeUpdateNotification) {
+            send(state, { type: 'updateAvailable', ...activeUpdateNotification });
+          }
           break;
         case 'openFile':
           await openFileDialog(state);
@@ -986,6 +1118,9 @@ function registerIpc() {
         case 'savePdf':
           await exportDocument(state, 'pdf', message);
           break;
+        case 'updateAction':
+          await handleUpdateAction(state, message);
+          break;
       }
     } catch {
       if (message.type === 'fileTree') publishFiles(state, true);
@@ -1011,8 +1146,7 @@ function redoAccelerator(platform = process.platform) {
 
 function buildMenu() {
   const { t } = desktopLocale();
-  const activeState = () => {
-    const focused = BrowserWindow.getFocusedWindow();
+  const activeState = (focused = BrowserWindow.getFocusedWindow()) => {
     if (!focused) return null;
     for (const entry of windows.values()) if (entry.window === focused) return entry;
     return null;
@@ -1047,10 +1181,10 @@ function buildMenu() {
           accelerator: 'CmdOrCtrl+Shift+S',
           click: () => { const st = activeState(); if (st?.editSession) send(st, { type: 'editorIntent', action: 'editorSaveAs' }); },
         },
-        {
+        ...(process.platform === 'win32' ? [{
           label: t('editNotepad'),
           click: () => { const st = activeState(); if (st) openExternalEditor(st); },
-        },
+        }] : []),
         {
           label: t('reveal'),
           click: () => {
@@ -1144,6 +1278,11 @@ function buildMenu() {
     {
       label: t('help'),
       submenu: [
+        {
+          label: t('checkForUpdatesMenu'),
+          click: (_item, win) => { void runDesktopUpdateCheck({ manual: true, target: activeState(win) }).catch(() => {}); },
+        },
+        { type: 'separator' },
         {
           label: t('about'),
           click: () => {
@@ -1268,6 +1407,8 @@ if (!singleLock) {
 
     const initialFile = extractCliMarkdownPath(process.argv, app.isPackaged);
     createWindow(initialFile);
+    // Run at most one non-blocking startup update check per process launch after creating the window.
+    void runDesktopUpdateCheck({ manual: false }).catch(() => {});
   });
 
   app.on('window-all-closed', () => {

@@ -39,5 +39,93 @@
     "artifactName": "MdReaderRTL-${version}-win-x64-setup.exe",
     "deleteAppDataOnUninstall": false,
     "include": "build/installer.nsh"
+  },
+  "linux": {
+    "executableName": "md-reader-rtl",
+    "icon": "assets/media/icon.png",
+    "category": "Utility",
+    "synopsis": "Offline RTL/LTR Markdown reader and visual editor",
+    "description": "Standalone offline Markdown reader and visual editor for Persian, Arabic, and mixed RTL/LTR technical documents.",
+    "maintainer": "HamedSanaei <HamedSanaei@users.noreply.github.com>",
+    "vendor": "Md Reader RTL",
+    "syncDesktopName": true,
+    "fileAssociations": [
+      {
+        "ext": "md",
+        "name": "Markdown",
+        "description": "Markdown Document",
+        "mimeType": "text/markdown"
+      },
+      {
+        "ext": "markdown",
+        "name": "Markdown",
+        "description": "Markdown Document",
+        "mimeType": "text/x-markdown"
+      }
+    ],
+    "desktop": {
+      "entry": {
+        "Name": "Md Reader RTL",
+        "GenericName": "Markdown Reader",
+        "Comment": "Offline RTL/LTR Markdown reader and visual editor",
+        "Keywords": "markdown;rtl;persian;arabic;viewer;editor;",
+        "StartupWMClass": "md-reader-rtl"
+      }
+    },
+    "target": [
+      {
+        "target": "deb",
+        "arch": ["x64"]
+      },
+      {
+        "target": "pacman",
+        "arch": ["x64"]
+      }
+    ]
+  },
+  "deb": {
+    "packageName": "md-reader-rtl",
+    "artifactName": "MdReaderRTL-${version}-linux-x64.deb",
+    "compression": "xz",
+    "priority": "optional",
+    "depends": [
+      "libgtk-3-0 | libgtk-3-0t64",
+      "libnotify4",
+      "libnss3",
+      "libxss1",
+      "libxtst6",
+      "xdg-utils",
+      "libatspi2.0-0 | libatspi2.0-0t64",
+      "libuuid1",
+      "libsecret-1-0",
+      "libasound2 | libasound2t64",
+      "libdrm2",
+      "libgbm1"
+    ],
+    "recommends": []
+  },
+  "pacman": {
+    "packageName": "md-reader-rtl",
+    "artifactName": "MdReaderRTL-${version}-linux-x64.pacman",
+    "compression": "xz",
+    "afterInstall": "build/linux/pacman-after-upgrade.sh",
+    "fpm": [
+      "--after-upgrade",
+      "build/linux/pacman-after-upgrade.sh"
+    ],
+    "depends": [
+      "gtk3",
+      "nss",
+      "alsa-lib",
+      "libxss",
+      "libxtst",
+      "libcups",
+      "libdrm",
+      "mesa",
+      "xdg-utils",
+      "libnotify",
+      "at-spi2-core",
+      "libsecret"
+    ]
   }
 }

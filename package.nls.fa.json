@@ -4,6 +4,8 @@
   "codeFontDescription": "نام قلم‌های کد نصب‌شده، جداشده با ویرگول. مقدار خالی از قلم تک‌عرض ویرایشگر استفاده می‌کند.",
   "commandEdit": "Md Reader RTL: ویرایش متن",
   "commandOpen": "Md Reader RTL: باز کردن در خوانشگر",
+  "commandVisualRedo": "Md Reader RTL: ازنو دیداری",
+  "commandVisualUndo": "Md Reader RTL: واگردانی دیداری",
   "customFont": "قلم نصب‌شدهٔ دلخواه",
   "dark": "تیره",
   "dastkhat": "دست‌خط",
@@ -28,5 +30,7 @@
   "widthFull": "تمام‌عرض (۱۰۰٪)",
   "widthLegacy": "عرض ثابت به پیکسل",
   "widthPercentage": "درصد دلخواه",
-  "widthValue": "درصد عرض"
+  "widthValue": "درصد عرض",
+  "checkForUpdatesDescription": "بررسی خودکار انتشارهای پایدار جدیدتر یک بار هنگام اجرا.",
+  "commandCheckForUpdates": "Md Reader RTL: بررسی به‌روزرسانی‌ها"
 }

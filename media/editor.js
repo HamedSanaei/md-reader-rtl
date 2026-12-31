@@ -60,6 +60,9 @@ export function createEditor({ host, content, t, notify, openSource }) {
   const visualHistory = createVisualHistory();
   let pendingEditMeta = null;
   let pendingHistoryOp = null;
+  let visualHistoryAvailability = { canUndo: false, canRedo: false };
+  let publishedHistoryState = null;
+  let historyPublishTimer;
   const labels = [];
   const paragraph = (className) => {
     const element = document.createElement('p');
@@ -239,6 +242,40 @@ export function createEditor({ host, content, t, notify, openSource }) {
     updateLayout();
   }
 
+  function publishHistoryState(immediate = false) {
+    if (host.isDesktop) return;
+    const active = mode === 'visual' && Boolean(session && visual);
+    const next = active
+      ? { active: true, canUndo: Boolean(visualHistoryAvailability.canUndo), canRedo: Boolean(visualHistoryAvailability.canRedo) }
+      : { active: false, canUndo: false, canRedo: false };
+    if (!publishedHistoryState && !next.active) return;
+    if (publishedHistoryState &&
+        publishedHistoryState.active === next.active &&
+        publishedHistoryState.canUndo === next.canUndo &&
+        publishedHistoryState.canRedo === next.canRedo) {
+      clearTimeout(historyPublishTimer);
+      historyPublishTimer = undefined;
+      return;
+    }
+    const transientInflightDip = !immediate && active && publishedHistoryState?.active &&
+      !next.canUndo && !next.canRedo &&
+      (Boolean(inflight) || draft !== current) &&
+      !conflicting && !attempt && !freeze && !composing && !visual?.composing && !deliveryPending;
+    if (transientInflightDip) {
+      if (historyPublishTimer === undefined) {
+        historyPublishTimer = setTimeout(() => {
+          historyPublishTimer = undefined;
+          publishHistoryState(true);
+        }, 120);
+      }
+      return;
+    }
+    clearTimeout(historyPublishTimer);
+    historyPublishTimer = undefined;
+    publishedHistoryState = next;
+    send({ type: 'editorHistoryState', ...next });
+  }
+
   function updateLayout() {
     const editingMode = mode !== 'reader';
     pane.hidden = !editingMode;
@@ -274,6 +311,7 @@ export function createEditor({ host, content, t, notify, openSource }) {
     recoveryStatus.textContent = recoveryKey ? t(recoveryKey) : '';
     modes.forEach((control) => control.setAttribute('aria-pressed', String(control.dataset.editMode === mode)));
     visual?.refreshHistory();
+    publishHistoryState();
   }
 
   function replaceSurface(force = false) {
@@ -363,6 +401,10 @@ export function createEditor({ host, content, t, notify, openSource }) {
             canUndo: canRunVisualHistory() && visualHistory.canUndo(),
             canRedo: canRunVisualHistory() && visualHistory.canRedo(),
           }),
+          onHistoryState: (next) => {
+            visualHistoryAvailability = { canUndo: Boolean(next?.canUndo), canRedo: Boolean(next?.canRedo) };
+            publishHistoryState();
+          },
           t,
           showPreview: () => {
             enabledPreview = true;
@@ -380,7 +422,10 @@ export function createEditor({ host, content, t, notify, openSource }) {
     if (mode === 'visual') {
       if (!view) { mode = 'reader'; updateLayout(); }
       else if (!view.setSource(draft)) requestSourceFallback();
-      else view.refreshHistory();
+      else {
+        view.refreshHistory();
+        publishHistoryState(true);
+      }
     }
   }
 
@@ -653,12 +698,16 @@ export function createEditor({ host, content, t, notify, openSource }) {
     visualHistory.clear();
     pendingEditMeta = null;
     pendingHistoryOp = null;
+    clearTimeout(historyPublishTimer);
+    historyPublishTimer = undefined;
+    visualHistoryAvailability = { canUndo: false, canRedo: false };
     mode = 'reader';
     current = draft = '';
     raw.value = '';
     raw.readOnly = false;
     visual?.setSource('');
     updateLayout();
+    publishHistoryState(true);
   }
 
   function canSwitch({ exporting = false, editRevision, reader = false, source = false } = {}) {
@@ -688,8 +737,9 @@ export function createEditor({ host, content, t, notify, openSource }) {
       updateLayout();
     } else if (data.action === 'editorUndo' || data.action === 'editorRedo') {
       const active = document.activeElement;
-      const inVisual = mode === 'visual' && (!active || active === document.body ||
-        (visualPane.contains(active) && !active.closest('dialog')));
+      const inOtherEditable = active && !visualPane.contains(active) &&
+        (Boolean(active.closest('dialog')) || active.matches('input, textarea, [contenteditable="true"], [contenteditable=""]'));
+      const inVisual = mode === 'visual' && !inOtherEditable;
       if (inVisual && visual) {
         if (data.action === 'editorUndo') visual.undo();
         else visual.redo();

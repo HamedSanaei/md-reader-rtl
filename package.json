@@ -55,6 +55,12 @@
           "default": true,
           "description": "%openByDefaultDescription%"
         },
+        "mdReaderRtl.checkForUpdates": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "%checkForUpdatesDescription%"
+        },
         "mdReaderRtl.appearance": {
           "type": "string",
           "enum": [
@@ -221,19 +227,67 @@
         "command": "mdReaderRtl.openViewer",
         "title": "%commandOpen%",
         "icon": "$(book)"
+      },
+      {
+        "command": "mdReaderRtl.visualUndo",
+        "title": "%commandVisualUndo%",
+        "icon": "$(discard)",
+        "enablement": "activeCustomEditorId == mdReaderRtl.viewer && mdReaderRtl.visualEditorActive && mdReaderRtl.visualCanUndo"
+      },
+      {
+        "command": "mdReaderRtl.visualRedo",
+        "title": "%commandVisualRedo%",
+        "icon": "$(redo)",
+        "enablement": "activeCustomEditorId == mdReaderRtl.viewer && mdReaderRtl.visualEditorActive && mdReaderRtl.visualCanRedo"
+      },
+      {
+        "command": "mdReaderRtl.checkForUpdates",
+        "title": "%commandCheckForUpdates%"
       }
     ],
     "menus": {
       "editor/title": [
         {
+          "command": "mdReaderRtl.visualUndo",
+          "when": "activeCustomEditorId == mdReaderRtl.viewer && mdReaderRtl.visualEditorActive",
+          "group": "navigation@1"
+        },
+        {
+          "command": "mdReaderRtl.visualRedo",
+          "when": "activeCustomEditorId == mdReaderRtl.viewer && mdReaderRtl.visualEditorActive",
+          "group": "navigation@2"
+        },
+        {
           "command": "mdReaderRtl.editSource",
           "when": "activeCustomEditorId == mdReaderRtl.viewer",
-          "group": "navigation"
+          "group": "navigation@3"
         },
         {
           "command": "mdReaderRtl.openViewer",
           "when": "resourceLangId == markdown && !isInDiffEditor && activeCustomEditorId != mdReaderRtl.viewer",
           "group": "navigation"
+        }
+      ],
+      "webview/context": [
+        {
+          "command": "mdReaderRtl.visualUndo",
+          "when": "webviewId == 'mdReaderRtl.viewer' && activeCustomEditorId == mdReaderRtl.viewer && mdReaderRtl.visualEditorActive",
+          "group": "1_history@1"
+        },
+        {
+          "command": "mdReaderRtl.visualRedo",
+          "when": "webviewId == 'mdReaderRtl.viewer' && activeCustomEditorId == mdReaderRtl.viewer && mdReaderRtl.visualEditorActive",
+          "group": "1_history@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "mdReaderRtl.visualUndo",
+          "when": "activeCustomEditorId == mdReaderRtl.viewer && mdReaderRtl.visualEditorActive"
+        },
+        {
+          "command": "mdReaderRtl.visualRedo",
+          "when": "activeCustomEditorId == mdReaderRtl.viewer && mdReaderRtl.visualEditorActive"
         }
       ]
     }
@@ -243,7 +297,7 @@
     "test:render": "node test/render.test.js",
     "package": "npm run build && vsce package --no-dependencies --out release/md-reader-rtl-hs.vsix",
     "test": "npm run test:render && npm run test:core",
-    "test:core": "node --test test/core.test.js test/navigation.test.js test/release-assets.test.js test/publish-workflow.test.js test/startup.test.js test/reader-preferences.test.js test/file-navigation.test.js test/visual-markdown.test.js test/visual-history.test.js",
+    "test:core": "node --test test/core.test.js test/navigation.test.js test/release-assets.test.js test/publish-workflow.test.js test/startup.test.js test/reader-preferences.test.js test/file-navigation.test.js test/visual-markdown.test.js test/visual-history.test.js test/visual-menu.test.js test/updates.test.js",
     "test:webview": "node --test test/*.browser.test.js",
     "test:integration": "node scripts/run-integration.js",
     "test:vsix": "node scripts/check-vsix.js",

@@ -17,19 +17,25 @@
    - `npm test --prefix desktop`
    - `npm run build:nsis --prefix desktop`
    - `npm run test:packaged --prefix desktop`
-4. Run the GitHub **Package release** workflow on `main` (`workflow_dispatch`) for a packaging dry run, and inspect the uploaded VSIX, Windows installer, and (when configured) Store AppX artifacts.
-5. Push an annotated or lightweight tag `v<VERSION>` pointing to the approved merged commit on `main`. Never create a production tag from an unmerged feature branch, and never move or overwrite an existing published tag.
+4. On Linux x86_64, run standalone desktop packaging verification:
+   - `npm ci --prefix desktop`
+   - `npm test --prefix desktop`
+   - `npm run build:linux --prefix desktop`
+5. Run the GitHub **Package release** workflow on `main` (`workflow_dispatch`) for a packaging dry run, and inspect the uploaded VSIX, Windows installer, Linux `.deb`/`.pacman` packages, and (when configured) Store AppX artifacts.
+6. Push an annotated or lightweight tag `v<VERSION>` pointing to the approved merged commit on `main`. Never create a production tag from an unmerged feature branch, and never move or overwrite an existing published tag.
 
 ## GitHub Release assets
 
-The **Package release** workflow runs the full cross-platform CI matrix (`ci.yml`), builds and verifies the VSIX on Ubuntu, builds and smoke-tests the Windows NSIS x64 installer on Windows, and verifies the combined release directory with `scripts/desktop-release-assets.js verify-release` before publishing.
+The **Package release** workflow runs the full cross-platform CI matrix (`ci.yml`), builds and verifies the VSIX on Ubuntu, builds and smoke-tests the Windows NSIS x64 installer on Windows, builds and inspects the Linux x86_64 `.deb` and Arch `pacman` packages on Ubuntu, and verifies the combined release directory with `scripts/desktop-release-assets.js verify-release` before publishing.
 
-A stable GitHub release (for example `0.3.0`) publishes exactly eight verified assets before being marked Latest:
+A stable GitHub release (for example `0.3.0`) publishes exactly twelve verified assets before being marked Latest:
 
 - `md-reader-rtl-hs-0.3.0.vsix` and `md-reader-rtl-hs-0.3.0.vsix.sha256`
 - `md-reader-rtl-hs-latest.vsix` and `md-reader-rtl-hs-latest.vsix.sha256` (byte-identical to the versioned VSIX)
 - `MdReaderRTL-0.3.0-win-x64-setup.exe` and `MdReaderRTL-0.3.0-win-x64-setup.exe.sha256`
 - `MdReaderRTL-latest-win-x64-setup.exe` and `MdReaderRTL-latest-win-x64-setup.exe.sha256` (byte-identical to the versioned installer, with the alias filename in its checksum)
+- `MdReaderRTL-0.3.0-linux-x64.deb` and `MdReaderRTL-0.3.0-linux-x64.deb.sha256`
+- `MdReaderRTL-0.3.0-linux-x64.pacman` and `MdReaderRTL-0.3.0-linux-x64.pacman.sha256`
 
 Stable direct links:
 
@@ -37,8 +43,10 @@ Stable direct links:
 - [Latest Windows x64 installer](https://github.com/HamedSanaei/md-reader-rtl/releases/latest/download/MdReaderRTL-latest-win-x64-setup.exe) and [its SHA-256 checksum](https://github.com/HamedSanaei/md-reader-rtl/releases/latest/download/MdReaderRTL-latest-win-x64-setup.exe.sha256)
 - Versioned VSIX: `https://github.com/HamedSanaei/md-reader-rtl/releases/download/v<VERSION>/md-reader-rtl-hs-<VERSION>.vsix` (append `.sha256` for checksum)
 - Windows installer: `https://github.com/HamedSanaei/md-reader-rtl/releases/download/v<VERSION>/MdReaderRTL-<VERSION>-win-x64-setup.exe` (append `.sha256` for checksum)
+- Linux Debian/Ubuntu x86_64: `https://github.com/HamedSanaei/md-reader-rtl/releases/download/v<VERSION>/MdReaderRTL-<VERSION>-linux-x64.deb` (append `.sha256` for checksum)
+- Linux Arch x86_64: `https://github.com/HamedSanaei/md-reader-rtl/releases/download/v<VERSION>/MdReaderRTL-<VERSION>-linux-x64.pacman` (append `.sha256` for checksum)
 
-Pre-releases (for example `v1.0.0-rc.1`) only carry versioned files and their checksums. The previous stable release continues to serve the latest aliases.
+Pre-releases (for example `v1.0.0-rc.1`) only carry versioned files and their checksums (eight assets total). The previous stable release continues to serve the latest aliases. Linux packages are versioned only (no `latest` alias).
 
 ### Windows installer code signing
 
@@ -50,7 +58,7 @@ For direct EXE distribution, configure authorized code-signing credentials in re
 
 Pushing a validated stable `vX.Y.Z` tag on an approved `main` commit runs **Package release** (`.github/workflows/release.yml`), which executes:
 
-1. Full CI validation (`validate`), Ubuntu VSIX packaging (`package`), and Windows desktop packaging (`package-desktop`).
+1. Full CI validation (`validate`), Ubuntu VSIX packaging (`package`), Windows desktop packaging (`package-desktop`), and Linux desktop packaging (`package-linux`). Before upload, `package-linux` runs the Debian and Arch install, launch, upgrade and removal checks against its own staged packages in clean containers, then verifies their checksums again.
 2. Combined asset verification and GitHub Release creation (`release`), producing the validated channel (`stable`) and exact versioned VSIX SHA-256 digest.
 3. Automatic Visual Studio Marketplace publication (`publish-marketplace`), which calls `.github/workflows/publish.yml` via `workflow_call` with the exact tag, `target: marketplace`, `expected_sha256`, and `require_stable: true`.
 

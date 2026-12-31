@@ -29,6 +29,23 @@ function shell({ css, katexCss, js, navigation, diagrams, editor, nonce, csp, ho
       <button id="empty-open" type="button">${text('openFile')}</button>
     </div>
   </section>\n` : '';
+  const updateBanner = desktop ? `<section id="update-banner" class="update-banner" role="region" aria-label="${escape(ui.t('updateBannerLabel'))}" data-label="updateBannerLabel" hidden>
+  <div class="update-banner-text">
+    <span id="update-message" role="status" aria-live="polite"></span>
+    <small id="update-hint" hidden></small>
+  </div>
+  <div class="update-banner-actions">
+    <button type="button" data-update-action="open">${text('updateDownload')}</button>
+    <button type="button" data-update-action="notes">${text('updateReleaseNotes')}</button>
+    <button type="button" data-update-action="later">${text('updateLater')}</button>
+    <button type="button" data-update-action="disable">${text('updateDisable')}</button>
+    <button type="button" data-update-action="dismiss" aria-label="${escape(ui.t('updateDismiss'))}" data-label="updateDismiss">×</button>
+  </div>
+</section>\n` : '';
+  const generalControls = [
+    ...(desktop ? [] : [field('openByDefault', '<input type="checkbox" data-preference="openByDefault">')]),
+    field('checkForUpdates', '<input type="checkbox" data-preference="checkForUpdates">'),
+  ].join('');
   return `<!doctype html>
 <html lang="${ui.locale}" dir="${ui.dir}">
 <head>
@@ -82,7 +99,8 @@ ${savePdfButton}    <div class="group" role="group" aria-label="${escape(ui.t('e
   </form>
 </header>
 <p id="reader-status" class="screen-reader-only" role="status"></p>
-${desktop ? '' : `<section id="editor-recovery" class="editor-actions" hidden>
+<div id="zoom-indicator" role="status" aria-live="polite" aria-atomic="true" aria-label="${escape(ui.t('zoomLevel'))}" data-label="zoomLevel" hidden></div>
+${updateBanner}${desktop ? '' : `<section id="editor-recovery" class="editor-actions" hidden>
   <span role="status" data-text="editorRecovered">${escape(ui.t('editorRecovered'))}</span>
   <button type="button" data-recover="open">${text('editorOpenRecovered')}</button>
   <button type="button" data-recover="copy">${text('editorCopyRecovered')}</button>
@@ -113,7 +131,7 @@ ${emptyState}  <section id="editor-pane" hidden></section>
 </div>
 <dialog id="reader-settings" aria-labelledby="settings-heading">
   <div class="settings-header"><h2 id="settings-heading">${text('settings')}</h2><button id="settings-close" type="button" data-label="closeSettings" aria-label="${escape(ui.t('closeSettings'))}">×</button></div>
-  ${desktop ? '' : section('general', field('openByDefault', '<input type="checkbox" data-preference="openByDefault">'), 'openByDefault')}
+  ${section('general', generalControls, 'general')}
   ${section('appearance', select('appearance', 'appearance', [['auto', autoLabel], ['light', 'light'], ['dark', 'dark']]), 'appearance')}
   ${section('typography', [
     select('fontPreset', 'fontPreset', [['vazirmatn', 'vazirmatn'], ['dastkhat', 'dastkhat'], ['kalameh', 'kalameh'], ['iranyekan', 'iranyekan'], ['system', 'systemFont'], ['custom', 'customFont']]),

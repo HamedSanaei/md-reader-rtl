@@ -4,6 +4,8 @@
   "codeFontDescription": "ڪوڊ فونٽن جا نالا ڪاما سان جدا ڪريو. خالي قدر سنواريندڙ جو هڪ ويڪر وارو فونٽ استعمال ڪري ٿو.",
   "commandEdit": "Md Reader RTL: ذريعو سنواريو",
   "commandOpen": "Md Reader RTL: پڙهندڙ ۾ کوليو",
+  "commandVisualRedo": "Md Reader RTL: بصري ٻيهر ڪريو",
+  "commandVisualUndo": "Md Reader RTL: بصري واپس ڪريو",
   "customFont": "پنهنجي پسند جو نصب ٿيل فونٽ",
   "dark": "اونداهو",
   "dastkhat": "دست‌خط",
@@ -28,5 +30,7 @@
   "widthFull": "پوري ويڪر (100٪)",
   "widthLegacy": "پڪسل ۾ مقرر ويڪر",
   "widthPercentage": "پنهنجي پسند جو سيڪڙو",
-  "widthValue": "ويڪر جو سيڪڙو"
+  "widthValue": "ويڪر جو سيڪڙو",
+  "checkForUpdatesDescription": "شروع ٿيڻ تي هڪ ڀيرو نون مستحڪم جاري ڪيل ورجن جي خودڪار جاچ ڪريو.",
+  "commandCheckForUpdates": "Md Reader RTL: اپڊيٽس جي جاچ ڪريو"
 }

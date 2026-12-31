@@ -82,6 +82,7 @@ async function main() {
         MD_READER_TEST_WORKSPACE: workspace,
         MD_READER_TEST_CDP_PORT: String(port),
         MD_READER_TEST_PACKAGED: packaged ? '1' : '',
+        MD_READER_DISABLE_UPDATE_CHECK: '1',
         ELECTRON_RUN_AS_NODE: undefined,
       },
       launchArgs: [workspace, ...profile, '--remote-debugging-port=' + port, '--remote-debugging-address=127.0.0.1', '--disable-telemetry'],

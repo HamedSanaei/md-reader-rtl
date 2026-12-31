@@ -21,12 +21,43 @@ async function launchPackaged(args, userDataDir) {
   const app = await electron.launch({
     executablePath: packagedExe,
     args: [`--user-data-dir=${userDataDir}`, ...args],
+    env: { ...process.env, MD_READER_DISABLE_UPDATE_CHECK: process.env.MD_READER_DISABLE_UPDATE_CHECK ?? '1' },
     timeout: 30_000,
   });
   const page = await app.firstWindow();
   await page.waitForLoadState('domcontentloaded');
   return { app, page, launchStart: t0 };
 }
+
+test('manual update status stays in the invoking window with automatic checks disabled', { timeout: 45_000 }, async () => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-update-windows-'));
+  fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({ language: 'en', checkForUpdates: false }));
+  const { app, page: first } = await launchPackaged([], profile);
+  try {
+    await first.locator('#empty-state').waitFor();
+    const [second] = await Promise.all([
+      app.waitForEvent('window'),
+      app.evaluate(({ Menu }) => {
+        Menu.getApplicationMenu().items[0].submenu.items.find((item) => item.label === 'New Window').click();
+      }),
+    ]);
+    await second.locator('#empty-state').waitFor();
+    const win = await app.browserWindow(second);
+    await win.evaluate((window) => window.focus());
+    await second.waitForFunction(() => document.hasFocus());
+    const initialStatus = await first.locator('#reader-status').textContent();
+    await app.evaluate(({ app, BrowserWindow, Menu }) => {
+      globalThis.fetch = async () => Response.json({ tag_name: 'v' + app.getVersion() });
+      const help = Menu.getApplicationMenu().items.find((item) => item.label.replace('&', '') === 'Help');
+      help.submenu.items.find((item) => item.label === 'Check for Updates').click({}, BrowserWindow.getFocusedWindow());
+    });
+    await second.locator('#reader-status').filter({ hasText: 'is up to date' }).waitFor();
+    assert.equal(await first.locator('#reader-status').textContent(), initialStatus);
+  } finally {
+    await app.close();
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
 
 test('packaged editor previews drafts, guards navigation, and protects an external write', { timeout: 65_000 }, async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'md-reader-edit-e2e-'));
@@ -621,11 +652,37 @@ test('packaged Windows app launches empty state, enforces strict security sandbo
     await docRun.page.locator('#content h1').filter({ hasText: 'راهنمای استقرار' }).waitFor({ state: 'visible', timeout: 15_000 });
 
     // Change preferences: font size -> 19, appearance -> dark, mode -> ltr
+    assert.equal(await docRun.page.locator('#zoom-indicator').isHidden(), true, 'zoom indicator hidden before font-size change');
     await docRun.page.locator('#fontUp').click();
+    await docRun.page.locator('#zoom-indicator').waitFor({ state: 'visible' });
+    assert.equal(await docRun.page.locator('#zoom-indicator').textContent(), '106%');
     await docRun.page.locator('#fontUp').click();
     await docRun.page.waitForFunction(() => document.getElementById('fontValue').textContent === '19');
+    assert.equal(await docRun.page.locator('#zoom-indicator').textContent(), '112%');
+    // Reset via View menu -> returns to 100%, then restore to 19 via Ctrl+= twice for persistence check below.
+    await docRun.app.evaluate(({ Menu }) => {
+      const viewMenu = Menu.getApplicationMenu().items[2].submenu;
+      viewMenu.items.find((item) => /Reset/.test(item.label)).click();
+    });
+    await docRun.page.waitForFunction(() => document.getElementById('zoom-indicator').textContent === '100%');
+    await docRun.page.keyboard.press('Control+=');
+    await docRun.page.waitForFunction(() => document.getElementById('zoom-indicator').textContent === '106%');
+    await docRun.page.keyboard.press('Control+=');
+    await docRun.page.waitForFunction(() => document.getElementById('zoom-indicator').textContent === '112%');
+    await docRun.page.locator('#zoom-indicator').waitFor({ state: 'hidden', timeout: 4500 });
     await docRun.page.locator('#appearance').selectOption('dark');
     await docRun.page.locator('body[data-appearance="dark"]').waitFor();
+    const darkSelects = await docRun.page.evaluate(() => ({
+      rootScheme: getComputedStyle(document.documentElement).colorScheme,
+      selectScheme: getComputedStyle(document.getElementById('appearance')).colorScheme,
+      optionBg: getComputedStyle(document.querySelector('#appearance option')).backgroundColor,
+      optionColor: getComputedStyle(document.querySelector('#appearance option')).color,
+    }));
+    assert.equal(darkSelects.rootScheme, 'dark');
+    assert.equal(darkSelects.selectScheme, 'dark');
+    assert.notEqual(darkSelects.optionBg, darkSelects.optionColor);
+    assert.equal(darkSelects.optionBg, 'rgb(32, 35, 41)');
+    assert.equal(darkSelects.optionColor, 'rgb(229, 233, 239)');
     await docRun.page.locator('button[data-mode="ltr"]').click();
     await docRun.page.waitForFunction(() => document.getElementById('content').getAttribute('dir') === 'ltr');
 

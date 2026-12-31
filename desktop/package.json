@@ -2,7 +2,8 @@
   "name": "md-reader-rtl-desktop",
   "productName": "Md Reader RTL",
   "version": "0.3.0",
-  "description": "Standalone Windows Markdown reader for Persian, Arabic, and mixed RTL/LTR technical documents.",
+  "description": "Standalone offline Markdown reader for Persian, Arabic, and mixed RTL/LTR technical documents.",
+  "desktopName": "md-reader-rtl.desktop",
   "license": "MIT",
   "author": "HamedSanaei",
   "homepage": "https://github.com/HamedSanaei/md-reader-rtl#readme",
@@ -13,6 +14,7 @@
     "start": "npm run prepare:assets && electron .",
     "pack:dir": "npm run prepare:assets && electron-builder --config electron-builder.json --win dir --x64",
     "build:nsis": "npm run prepare:assets && electron-builder --config electron-builder.json --win nsis --x64",
+    "build:linux": "node scripts/build-linux.js",
     "build:appx": "node scripts/build-appx.js",
     "test": "node --test test/desktop-unit.test.js",
     "test:packaged": "node --test test/packaged.e2e.test.js"

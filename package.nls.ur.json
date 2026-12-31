@@ -4,6 +4,8 @@
   "codeFontDescription": "نصب شدہ کوڈ خط کے نام کاما سے الگ کریں۔ خالی قدر مدیر کا یکساں چوڑائی والا خط استعمال کرتی ہے۔",
   "commandEdit": "Md Reader RTL: ماخذ میں ترمیم",
   "commandOpen": "Md Reader RTL: قاری میں کھولیں",
+  "commandVisualRedo": "Md Reader RTL: بصری ری ڈو",
+  "commandVisualUndo": "Md Reader RTL: بصری اَن ڈو",
   "customFont": "ذاتی نصب شدہ خط",
   "dark": "گہرا",
   "dastkhat": "دست‌خط",
@@ -28,5 +30,7 @@
   "widthFull": "مکمل چوڑائی (100٪)",
   "widthLegacy": "مقررہ پکسل چوڑائی",
   "widthPercentage": "حسب ضرورت فیصد",
-  "widthValue": "چوڑائی کا فیصد"
+  "widthValue": "چوڑائی کا فیصد",
+  "checkForUpdatesDescription": "شروع ہوتے وقت ایک بار نئے مستحکم ریلیز کی خودکار جانچ کریں۔",
+  "commandCheckForUpdates": "Md Reader RTL: اپ ڈیٹس چیک کریں"
 }

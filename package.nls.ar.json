@@ -4,6 +4,8 @@
   "codeFontDescription": "أسماء خطوط الشيفرة المثبّتة مفصولة بفواصل. تستخدم القيمة الفارغة خط المحرر ثابت العرض.",
   "commandEdit": "Md Reader RTL: تحرير المصدر",
   "commandOpen": "Md Reader RTL: فتح في القارئ",
+  "commandVisualRedo": "Md Reader RTL: إعادة مرئية",
+  "commandVisualUndo": "Md Reader RTL: تراجع مرئي",
   "customFont": "خط مثبّت مخصص",
   "dark": "داكن",
   "dastkhat": "دستخط",
@@ -28,5 +30,7 @@
   "widthFull": "العرض الكامل (١٠٠٪)",
   "widthLegacy": "عرض ثابت بالبكسل",
   "widthPercentage": "نسبة مئوية مخصصة",
-  "widthValue": "نسبة العرض"
+  "widthValue": "نسبة العرض",
+  "checkForUpdatesDescription": "التحقق تلقائيًا من الإصدارات المستقرة الأحدث مرة واحدة عند التشغيل.",
+  "commandCheckForUpdates": "Md Reader RTL: التحقق من التحديثات"
 }

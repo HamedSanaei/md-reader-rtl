@@ -4,6 +4,8 @@
   "codeFontDescription": "كود خەت نۇسخىسى ناملىرىنى پەش بىلەن ئايرىڭ. بوش بولسا تەھرىرلىگۈچنىڭ تەڭ كەڭلىكتىكى خېتى ئىشلىتىلىدۇ.",
   "commandEdit": "Md Reader RTL: مەنبەنى تەھرىرلەش",
   "commandOpen": "Md Reader RTL: ئوقۇغۇچتا ئېچىش",
+  "commandVisualRedo": "Md Reader RTL: كۆرۈنۈشلۈك قايتىلاش",
+  "commandVisualUndo": "Md Reader RTL: كۆرۈنۈشلۈك يېنىۋېلىش",
   "customFont": "ئىختىيارى ئورنىتىلغان خەت نۇسخىسى",
   "dark": "قاراڭغۇ",
   "dastkhat": "Dastkhat",
@@ -28,5 +30,7 @@
   "widthFull": "تولۇق كەڭلىك (100٪)",
   "widthLegacy": "مۇقىم پىكسېل كەڭلىكى",
   "widthPercentage": "ئىختىيارى پىرسەنت",
-  "widthValue": "كەڭلىك پىرسەنتى"
+  "widthValue": "كەڭلىك پىرسەنتى",
+  "checkForUpdatesDescription": "قوزغالغاندا بىر قېتىم يېڭى مۇقىم نەشرىنى ئاپتوماتىك تەكشۈرىدۇ.",
+  "commandCheckForUpdates": "Md Reader RTL: يېڭىلانما تەكشۈرۈش"
 }

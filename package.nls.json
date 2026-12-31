@@ -4,6 +4,8 @@
   "codeFontDescription": "Comma-separated installed code fonts. An empty value follows the editor monospace font.",
   "commandEdit": "Md Reader RTL: Edit Source",
   "commandOpen": "Md Reader RTL: Open in Viewer",
+  "commandVisualRedo": "Md Reader RTL: Visual Redo",
+  "commandVisualUndo": "Md Reader RTL: Visual Undo",
   "customFont": "Custom installed font",
   "dark": "Dark",
   "dastkhat": "Dastkhat",
@@ -28,5 +30,7 @@
   "widthFull": "Full width (100%)",
   "widthLegacy": "Fixed pixel width",
   "widthPercentage": "Custom percentage",
-  "widthValue": "Width percentage"
+  "widthValue": "Width percentage",
+  "checkForUpdatesDescription": "Check automatically for newer stable releases once on startup.",
+  "commandCheckForUpdates": "Md Reader RTL: Check for Updates"
 }
