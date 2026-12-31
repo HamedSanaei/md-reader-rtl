@@ -971,6 +971,17 @@ test('packaged desktop supports cross-block Visual Undo/Redo via shortcuts and t
     app = launched.app;
     const { page } = launched;
     await page.locator('#content h1', { hasText: 'عنوان' }).waitFor();
+
+    // Verify platform-aligned Edit menu Redo accelerator (Ctrl+Y on Windows/Linux, Cmd+Shift+Z on macOS).
+    const editAccelerators = await app.evaluate(({ Menu }) => {
+      const editMenu = Menu.getApplicationMenu().items[1].submenu;
+      return editMenu.items.slice(0, 2).map((item) => ({ label: item.label, accelerator: item.accelerator }));
+    });
+    assert.equal(editAccelerators[0].accelerator, 'CmdOrCtrl+Z');
+    assert.equal(editAccelerators[1].accelerator, process.platform === 'darwin' ? 'Cmd+Shift+Z' : 'Ctrl+Y');
+    const mainSource = fs.readFileSync(path.join(desktopRoot, 'main.js'), 'utf8');
+    assert.match(mainSource, /platform === 'darwin' \? 'Cmd\+Shift\+Z' : 'Ctrl\+Y'/);
+
     await page.locator('#visual-mode').click();
     const prose = page.locator('.ProseMirror');
     const undoBtn = page.getByRole('button', { name: 'Undo', exact: true });
@@ -1012,12 +1023,12 @@ test('packaged desktop supports cross-block Visual Undo/Redo via shortcuts and t
     await page.waitForFunction(() => document.querySelector('.ProseMirror')?.innerText === 'پاراگراف کلید\u200cواژه');
     assert.equal(await undoBtn.isDisabled(), true);
 
-    // Redo A via Ctrl+Y, Redo B via toolbar, Save and verify BOM + CRLF on disk!
+    // Redo A via Ctrl+Y (Electron Edit menu accelerator), Redo B via Ctrl+Shift+Z (keyboard fallback), Save and verify BOM + CRLF on disk!
     await page.keyboard.press('Control+y');
     await waitIdle();
     await page.waitForFunction(() => document.querySelector('.ProseMirror')?.innerText === 'پاراگراف کلید\u200cواژه الف');
 
-    await redoBtn.click();
+    await page.keyboard.press('Control+Shift+z');
     await waitIdle();
     await page.waitForFunction(() => document.querySelector('.ProseMirror')?.innerText === 'Second paragraph beta');
 

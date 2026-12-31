@@ -1005,6 +1005,10 @@ function registerIpc() {
   });
 }
 
+function redoAccelerator(platform = process.platform) {
+  return platform === 'darwin' ? 'Cmd+Shift+Z' : 'Ctrl+Y';
+}
+
 function buildMenu() {
   const { t } = desktopLocale();
   const activeState = () => {
@@ -1091,7 +1095,7 @@ function buildMenu() {
         },
         {
           label: t('editorRedo'),
-          accelerator: 'CmdOrCtrl+Y',
+          accelerator: redoAccelerator(),
           click: (_item, win) => {
             const st = activeState();
             if (st?.editSession && st.editMode === 'visual') send(st, { type: 'editorIntent', action: 'editorRedo' });
