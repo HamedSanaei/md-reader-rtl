@@ -204,3 +204,4 @@ jobs:
       tag: ${{ github.ref_name }}
       target: marketplace
       expected_sha256: ${{ needs.release.outputs.vsix_sha256 }}
+      require_stable: true

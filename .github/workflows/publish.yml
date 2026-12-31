@@ -17,6 +17,11 @@ on:
         required: false
         type: string
         default: ''
+      require_stable:
+        description: Require a non-prerelease tag and GitHub release (uncheck only for intentional manual prerelease publication)
+        required: false
+        type: boolean
+        default: true
   workflow_call:
     inputs:
       tag:
@@ -32,6 +37,10 @@ on:
         required: false
         type: string
         default: ''
+      require_stable:
+        description: Require a non-prerelease tag and non-prerelease GitHub release
+        required: true
+        type: boolean
 
 permissions:
   contents: read
@@ -53,11 +62,11 @@ jobs:
         id: validate
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
           REPOSITORY: ${{ github.repository }}
           TAG: ${{ inputs.tag }}
           TARGET: ${{ inputs.target }}
           EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+          REQUIRE_STABLE: ${{ inputs.require_stable }}
         shell: bash
         run: |
           set -euo pipefail
@@ -71,8 +80,14 @@ jobs:
           const tag = process.env.TAG || '';
           const target = process.env.TARGET || '';
           const expectedSha256 = process.env.EXPECTED_SHA256 || '';
-          const requireStable = process.env.EVENT_NAME === 'workflow_call';
+          const requireStableRaw = process.env.REQUIRE_STABLE;
           const repository = process.env.REPOSITORY || '';
+
+          assert.ok(
+            requireStableRaw === 'true' || requireStableRaw === 'false',
+            `REQUIRE_STABLE must be explicitly "true" or "false", got ${JSON.stringify(requireStableRaw)}`
+          );
+          const requireStable = requireStableRaw === 'true';
 
           assert.ok(allowedTargets.includes(target), `Unsupported target: ${target}`);
           assert.ok(tag.startsWith('v'), `Tag must start with "v": ${tag}`);
@@ -81,7 +96,7 @@ jobs:
           assert.ok(match, `Invalid release tag version: ${tag}`);
           const prerelease = Boolean(match[1]);
           if (requireStable && prerelease) {
-            throw new Error(`Refusing to auto-publish prerelease tag ${tag}`);
+            throw new Error(`Refusing to publish prerelease tag ${tag} when require_stable is true`);
           }
           if (expectedSha256) {
             assert.match(expectedSha256, /^[0-9a-f]{64}$/, 'Invalid expected_sha256');
@@ -92,7 +107,7 @@ jobs:
           assert.equal(release.tagName, tag, 'Release tag mismatch');
           assert.equal(Boolean(release.isDraft), false, `Refusing to publish draft release ${tag}`);
           if (requireStable) {
-            assert.equal(Boolean(release.isPrerelease), false, `Refusing to auto-publish prerelease release ${tag}`);
+            assert.equal(Boolean(release.isPrerelease), false, `Refusing to publish prerelease release ${tag} when require_stable is true`);
           }
 
           const vsixName = `md-reader-rtl-hs-${version}.vsix`;
