@@ -459,7 +459,7 @@ test('Arch sandbox mode follows the unprivileged probe and permission errors fai
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'chrome-sandbox'), '');
   const hook = fs.readFileSync(path.join(__dirname, '../build/linux/pacman-after-upgrade.sh'), 'utf8')
-    .replaceAll("'/opt/Md Reader RTL/chrome-sandbox'", '"$(pwd -P)/chrome-sandbox"').replaceAll('\r\n', '\n');
+    .replace("'/opt/Md Reader RTL/chrome-sandbox'", '"$(realpath -e ./chrome-sandbox)"').replaceAll('\r\n', '\n');
   // Run the actual hook in a scratch directory without changing host permissions or the launcher.
   function run(root, user, fail = '') {
     return spawnSync(bash, ['-s'], {
@@ -469,14 +469,14 @@ test('Arch sandbox mode follows the unprivileged probe and permission errors fai
         ln() { :; }
         unshare() { return "$ROOT_RC"; }
         runuser() { [[ "$*" == "-u nobody -- unshare --user true" ]] || exit 2; return "$USER_RC"; }
-        chown() { echo "chown $1"; [[ "$2" == "$PWD/chrome-sandbox" && "$FAIL" != chown ]]; }
-        chmod() { echo "chmod $1"; [[ "$2" == "$PWD/chrome-sandbox" && "$FAIL" != chmod ]]; }
+        chown() { echo "chown $1"; [[ "$2" -ef ./chrome-sandbox && "$FAIL" != chown ]]; }
+        chmod() { echo "chmod $1"; [[ "$2" -ef ./chrome-sandbox && "$FAIL" != chmod ]]; }
         ${hook}`,
     });
   }
   for (const [root, user] of [[0, 0], [0, 1], [1, 1]]) {
     const result = run(root, user);
-    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.status, 0, `root=${root} user=${user}: ${result.stdout}${result.stderr}`);
     assert.equal(result.stdout.trim(), user ? 'chown root:root\nchmod 4755' : 'chmod 0755');
   }
   assert.equal(run(0, 0, 'chmod').status, 1);
