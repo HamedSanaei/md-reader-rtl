@@ -45,6 +45,9 @@ try {
   $transparent = [System.Drawing.Color]::Transparent
   $brandBg = [System.Drawing.ColorTranslator]::FromHtml('#172554')
 
+  # Dedicated VS Code Marketplace icon; keep the full-resolution source for desktop and Store assets.
+  [System.IO.File]::WriteAllBytes((Join-Path $repoRoot 'media\marketplace-icon.png'), (New-ResizedPngBytes 256 256 $transparent))
+
   # Multi-resolution ICO with PNG-encoded frames (supported on Windows Vista/10/11)
   $sizes = @(16, 32, 48, 64, 128, 256)
   $frames = @()

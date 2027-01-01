@@ -31,9 +31,16 @@ const iconPath = 'extension/' + packed.icon;
 const icon = archive.getEntry(iconPath);
 const maxIconBytes = 1024 * 1024;
 assert.ok(icon && icon.header.size > 0, 'missing ' + iconPath);
+const iconBytes = archive.readFile(iconPath);
+assert.equal(iconBytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', 'Marketplace icon must be a PNG');
+const iconWidth = iconBytes.readUInt32BE(16);
+const iconHeight = iconBytes.readUInt32BE(20);
+assert.ok(iconWidth > 0 && iconHeight > 0, 'Marketplace icon dimensions must be positive');
+assert.ok(iconWidth <= 1024 && iconHeight <= 1024, 'Marketplace icon dimensions exceed 1024x1024 (' + iconWidth + 'x' + iconHeight + ')');
 assert.ok(icon.header.size <= maxIconBytes, `Marketplace icon exceeds 1024 KB (${icon.header.size} bytes)`);
 
 const names = archive.getEntries().map((entry) => entry.entryName);
+assert.ok(!names.includes('extension/media/icon.png'), 'full-resolution desktop source icon must not be included in the VSIX');
 const license = names.find((name) => /^extension\/LICENSE(?:\.txt)?$/i.test(name));
 assert.match(read(license), /Copyright \(c\) 2026 High Tech Business Solutions LLC/);
 assert.match(read('extension/media/fonts/OFL.txt'), /SIL OPEN FONT LICENSE/);

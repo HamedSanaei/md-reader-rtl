@@ -745,3 +745,17 @@ test('Marketplace README is VS Code extension-focused without standalone app pro
   assert.match(PUBLISHING_DOC, /reusable workflow/i);
   assert.match(PUBLISHING_DOC, /do not delete or recreate the tag or GitHub Release/i);
 });
+
+test('Marketplace uses a dedicated bounded icon and keeps the full-resolution desktop source separate', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.equal(manifest.icon, 'media/marketplace-icon.png');
+  const icon = fs.readFileSync(path.join(ROOT, manifest.icon));
+  assert.equal(icon.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  assert.equal(icon.readUInt32BE(16), 256);
+  assert.equal(icon.readUInt32BE(20), 256);
+  const generator = fs.readFileSync(path.join(ROOT, 'desktop/scripts/generate-icons.ps1'), 'utf8');
+  assert.ok(generator.includes('media\\marketplace-icon.png'));
+  const ignore = fs.readFileSync(path.join(ROOT, '.vscodeignore'), 'utf8');
+  assert.ok(ignore.includes('!media/marketplace-icon.png'));
+  assert.ok(!ignore.includes('!media/icon.png'));
+});

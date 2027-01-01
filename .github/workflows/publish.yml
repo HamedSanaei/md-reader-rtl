@@ -151,7 +151,7 @@ jobs:
       group: publish-${{ github.repository }}-${{ inputs.target }}-HamedSanaei.md-reader-rtl-hs-${{ needs.prepare.outputs.version }}
       cancel-in-progress: false
     permissions:
-      contents: write
+      contents: read
       id-token: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -177,73 +177,6 @@ jobs:
           mkdir -p release/download
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$VSIX_NAME" --pattern "$VSIX_NAME.sha256" --dir release/download
           node scripts/publish-extension.js verify release/download "$TAG" "$EXPECTED_SHA256" "$REQUIRE_STABLE"
-      - name: Resize oversized Marketplace icon and refresh release assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
-          VSIX_NAME: ${{ needs.prepare.outputs.vsix_name }}
-          REQUIRE_STABLE: ${{ needs.prepare.outputs.require_stable }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq imagemagick
-          mkdir -p release/marketplace-icon release/latest
-          node - <<'NODE'
-          const crypto = require('node:crypto');
-          const fs = require('node:fs');
-          const path = require('node:path');
-          const { execFileSync } = require('node:child_process');
-          const Zip = require('adm-zip');
-          const vsixPath = path.join('release/download', process.env.VSIX_NAME);
-          const zip = new Zip(vsixPath);
-          const manifest = JSON.parse(zip.readAsText('extension/package.json'));
-          const relativeIcon = manifest.icon.replace(/\\\\/g, '/').replace(/^\\.\\//, '').replace(/^\\/+/, '');
-          const iconPath = path.posix.join('extension', relativeIcon);
-          const original = zip.readFile(iconPath);
-          if (!original || original.length < 24 || original.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') {
-            throw new Error('VSIX Marketplace icon is missing or is not a valid PNG: ' + iconPath);
-          }
-          let width = original.readUInt32BE(16);
-          let height = original.readUInt32BE(20);
-          if (width > 1024 || height > 1024) {
-            const input = 'release/marketplace-icon/source.png';
-            const output = 'release/marketplace-icon/resized.png';
-            fs.writeFileSync(input, original);
-            execFileSync('convert', [input, '-filter', 'Lanczos', '-resize', '256x256', '-define', 'png:compression-level=9', output], { stdio: 'inherit' });
-            const resized = fs.readFileSync(output);
-            width = resized.readUInt32BE(16);
-            height = resized.readUInt32BE(20);
-            if (width > 1024 || height > 1024 || width < 1 || height < 1) {
-              throw new Error('Resized Marketplace icon has invalid dimensions: ' + width + 'x' + height);
-            }
-            zip.updateFile(iconPath, resized);
-            zip.writeZip(vsixPath);
-            console.log('Resized ' + iconPath + ' from the oversized source to ' + width + 'x' + height + '.');
-          } else {
-            console.log('Marketplace icon is already within the 1024x1024 limit: ' + width + 'x' + height + '.');
-          }
-          const verifiedZip = new Zip(vsixPath);
-          const verifiedIcon = verifiedZip.readFile(iconPath);
-          if (verifiedIcon.readUInt32BE(16) > 1024 || verifiedIcon.readUInt32BE(20) > 1024) {
-            throw new Error('Marketplace icon still exceeds 1024x1024 after normalization.');
-          }
-          const sha = crypto.createHash('sha256').update(fs.readFileSync(vsixPath)).digest('hex');
-          const versionedChecksum = path.join('release/download', process.env.VSIX_NAME + '.sha256');
-          fs.writeFileSync(versionedChecksum, sha + '  ' + process.env.VSIX_NAME + '\\n');
-          const latestName = 'md-reader-rtl-hs-latest.vsix';
-          const latestPath = path.join('release/latest', latestName);
-          fs.copyFileSync(vsixPath, latestPath);
-          fs.writeFileSync(latestPath + '.sha256', sha + '  ' + latestName + '\\n');
-          console.log('Updated versioned and latest VSIX SHA-256: ' + sha);
-          NODE
-          gh release upload "$TAG" \
-            "release/download/$VSIX_NAME" \
-            "release/download/$VSIX_NAME.sha256" \
-            "release/latest/md-reader-rtl-hs-latest.vsix" \
-            "release/latest/md-reader-rtl-hs-latest.vsix.sha256" \
-            --repo "$GITHUB_REPOSITORY" --clobber
-          node scripts/publish-extension.js verify release/download "$TAG" "" "$REQUIRE_STABLE"
       - name: Publish to Visual Studio Marketplace
         if: inputs.target == 'marketplace'
         env:

@@ -2,6 +2,7 @@
 
 ## 0.3.1
 
+- Added a dedicated 256x256 VS Code Marketplace icon while preserving the full-resolution source for Windows and Microsoft Store assets.
 - Added scoped Visual Markdown Undo/Redo commands and editor menus, reusing the existing per-document history.
 - Added x86_64 Debian and Arch Linux packages for the standalone reader, with install, launch, upgrade, uninstall, sandbox, and checksum verification.
 - Added non-blocking update checks and notifications for VS Code and the standalone desktop app, while preserving Microsoft Store-managed updates.

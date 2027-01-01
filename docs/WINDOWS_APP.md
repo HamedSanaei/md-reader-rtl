@@ -18,4 +18,4 @@ npm run build:nsis --prefix desktop
 npm run test:packaged --prefix desktop
 ```
 
-When updating the logo, edit the transparent [source PNG](../media/icon.png) and run `./desktop/scripts/generate-icons.ps1` from the repository root in PowerShell. The script generates the Windows icon and Microsoft Store images in `desktop/build/`. The wide and large tiles keep their blue background.
+When updating the logo, edit the transparent [source PNG](../media/icon.png) and run `./desktop/scripts/generate-icons.ps1` from the repository root in PowerShell. The script generates the 256x256 VS Code Marketplace icon at media/marketplace-icon.png, plus the Windows icon and Microsoft Store images in `desktop/build/`. The wide and large tiles keep their blue background.
